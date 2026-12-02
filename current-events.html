@@ -403,6 +403,11 @@ width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0;
   box-shadow: 0 1px 6px rgba(0,0,0,.35); color: #fff; display: flex; align-items: center; justify-content: center;
   font: italic 700 14px/1 'Times New Roman', 'Noto Serif', serif; box-sizing: content-box; }
 .msr-sym .msr-new { top: -12px; left: -16px; }
+/* 排不下的量測標籤併成「＋N 筆」 */
+.msr-more { background: #fff; border-left: 4px solid #94a3b8; border-radius: 5px; padding: 4px 10px 4px 8px; box-shadow: 0 2px 8px rgba(0,0,0,.22);
+  white-space: nowrap; display: inline-flex; align-items: baseline; gap: 6px; font-size: 13px; font-weight: 800; color: #1e2a3a; cursor: pointer; }
+.msr-more span { font-size: 11px; font-weight: 600; color: #6b7a92; font-family: ui-monospace, monospace; }
+.msr-sym.msr-more-sym { font: 700 11px/1 ui-monospace, monospace; font-style: normal; cursor: pointer; }
 .msr-mode-row { display: flex; align-items: center; gap: 6px; padding: 2px 0 6px 24px; font-size: 13px; color: #6b7a92; white-space: nowrap; }
 .msr-seg { display: inline-flex; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; }
 .msr-seg button { border: none; background: #fff; color: #475569; font-size: 13px; padding: 2px 7px; cursor: pointer; font-family: inherit; white-space: nowrap; flex-shrink: 0; }
@@ -1368,107 +1373,400 @@ function _msrHoverHtml(msr, valText) {
     (who ? '<br>回報人員：' + _esc(who) : '') +
     (tm ? '<br>回報時間：' + _esc(tm) : '') + '</div>';
 }
-// ── 符號模式的重疊處理 ──
-//  · 符號和「人員定位」（我的位置藍點、其他人員軌跡的目前位置）重疊：人員不動，符號移到旁邊並拉一條牽引線
-//  · 不同回報的符號彼此重疊：每一個都移開、各自拉牽引線回到回報位置
-//  · 同一筆回報的 γ 和 α／β 本來就並排，當作一組一起移動
-var _symDecLayer = null, _symDecT = 0;
+// ── 量測標籤排版：數值、符號兩種模式共用，劑量率和污染值一起排 ──
+//  · 同一筆回報的劑量率、污染值併成一組：數值模式上下疊成一張，符號模式 γ 和 α／β 左右並排
+//  · 標籤彼此不重疊，也不壓到量測點、事發地圖釘、人員定位、聚合圓圈
+//  · 指引線盡量短、不互相交叉、不穿過別的標籤；擠在一起的點往外散開
+//  · 數值模式：每張字卡都有圓點＋指引線；符號模式：沒重疊就在原點，重疊才移開（最遠約 60px）拉牽引線
+var _msrLayLayer = null, _msrLayT = 0;
 function _symRid(msr) { return String(msr.id || [msr.lat, msr.lng, msr.time, msr.reporter].join('|')); }
-function _symDeclutterSoon() { clearTimeout(_symDecT); _symDecT = setTimeout(_symDeclutter, 40); }
-function _symDeclutter() {
+// 排在畫面更新前執行：同一輪裡劑量率、污染值都畫完才排一次，新標籤排好位置才顯示，每 5 秒刷新也不會閃
+function _msrLayoutSoon() {
+  if (_msrLayT) return;
+  var go = function() { _msrLayT = 0; _msrLayout(); };
+  _msrLayT = window.requestAnimationFrame ? requestAnimationFrame(go) : setTimeout(go, 0);
+}
+function _msrLayout() {
   if (!gMap) return;
-  if (!_symDecLayer) _symDecLayer = L.layerGroup().addTo(gMap);
-  _symDecLayer.clearLayers();
-  if (!_msrSym) return;
-  // 收集地圖上的符號，依回報分組
-  var units = {}, order = [];
+  if (!_msrLayLayer) _msrLayLayer = L.layerGroup().addTo(gMap);
+  _msrLayLayer.clearLayers();
+  var sym = _msrSym, ms = gMap.getSize(), mapR = gMap.getContainer().getBoundingClientRect();
+  var bx = function(x0, y0, x1, y1) { return { x0: x0, y0: y0, x1: x1, y1: y1 }; };
+  var elBox = function(el) { var r = el.getBoundingClientRect(); return bx(r.left - mapR.left, r.top - mapR.top, r.right - mapR.left, r.bottom - mapR.top); };
+  // 1. 收集標籤，依回報分組
+  var units = {}, order = [], obst = [];
   [_msrStore, _msrContamStore].forEach(function(store) {
     Object.keys(store || {}).forEach(function(k) {
       (store[k] || []).forEach(function(m) {
-        if (!m._sym || !gMap.hasLayer(m)) return;
-        var u = units[m._sym.rid];
-        if (!u) { u = units[m._sym.rid] = { ll: m._sym.ll, mks: [], col: m._sym.col }; order.push(u); }
-        u.mks.push(m);
-        m.setLatLng(m._sym.ll);   // 先放回原位，再重新判斷
+        if (!gMap.hasLayer(m) || !m.getElement) return;
+        var el = m.getElement();
+        if (!el) return;
+        if (!m._lay) { if (m instanceof L.Marker) obst.push(elBox(el)); return; }   // 聚合圓圈：當障礙
+        el.style.display = '';
+        var u = units[m._lay.rid];
+        if (!u) { u = units[m._lay.rid] = { ll: m._lay.ll, items: [] }; order.push(u); }
+        u.items.push({ m: m, el: el, kind: m._lay.kind, col: m._lay.col, w: el.offsetWidth, h: el.offsetHeight });
       });
     });
   });
   if (!order.length) return;
-  // 人員定位（固定不動的障礙）
-  var persons = [];
-  if (_userMarker && gMap.hasLayer(_userMarker)) persons.push(gMap.latLngToContainerPoint(_userMarker.getLatLng()));
-  if (typeof _trkGroup !== 'undefined' && _trkGroup && gMap.hasLayer(_trkGroup)) {
-    _trkGroup.eachLayer(function(l) { if (l instanceof L.CircleMarker && l.getRadius() >= 8) persons.push(gMap.latLngToContainerPoint(l.getLatLng())); });
-  }
-  var R = 13;   // 符號半徑（px，含白框）
-  order.forEach(function(u) {
-    u.p = gMap.latLngToContainerPoint(u.ll);
-    var xs = u.mks.map(function(m) { return m._sym.dx; });
-    u.x0 = Math.min.apply(null, xs) - R; u.x1 = Math.max.apply(null, xs) + R;   // 這一組在螢幕上左右的範圍（相對回報點）
-  });
-  var hit = function(a, b) { return a.p.x + a.x0 < b.p.x + b.x1 + 2 && b.p.x + b.x0 < a.p.x + a.x1 + 2 && Math.abs(a.p.y - b.p.y) < 2 * R + 2; };
-  var hitP = function(u, q) { return u.p.x + u.x0 < q.x + 12 && q.x - 12 < u.p.x + u.x1 && Math.abs(u.p.y - q.y) < R + 12; };
-  // 彼此重疊的符號連成一群
-  var par = order.map(function(_, i) { return i; });
-  var find = function(i) { while (par[i] !== i) i = par[i] = par[par[i]]; return i; };
-  for (var i = 0; i < order.length; i++) for (var j = i + 1; j < order.length; j++) if (hit(order[i], order[j])) par[find(i)] = find(j);
-  var groups = {};
-  order.forEach(function(u, i) { var g = find(i); (groups[g] = groups[g] || []).push(u); });
-  // 事發地標記也當作障礙，符號不要被移到它上面
+  // 事發地圖釘（尖端在座標點，往上約 24px）
+  var pins = [];
   _events.forEach(function(ev, i) {
     var la = parseFloat(ev.lat), lo = parseFloat(ev.lng);
-    if (!isNaN(la) && !isNaN(lo) && isEventShown(i)) persons.push(gMap.latLngToContainerPoint([la, lo]));
+    if (isNaN(la) || isNaN(lo) || !isEventShown(i)) return;
+    var q = gMap.latLngToContainerPoint([la, lo]);
+    pins.push(q); obst.push(bx(q.x - 14, q.y - 25, q.x + 14, q.y + 4));
   });
-  var placed = [];   // 已決定位置的符號（螢幕座標的範圍）
-  order.forEach(function(u) { u.moved = false; });
-  var boxAt = function(u, pt) { return { x0: pt.x + u.x0, x1: pt.x + u.x1, y0: pt.y - R, y1: pt.y + R }; };
-  var free = function(bx) {
-    for (var i = 0; i < placed.length; i++) { var o = placed[i]; if (bx.x0 < o.x1 + 2 && o.x0 < bx.x1 + 2 && bx.y0 < o.y1 + 2 && o.y0 < bx.y1 + 2) return false; }
-    for (var j = 0; j < persons.length; j++) { var q = persons[j]; if (bx.x0 < q.x + 13 && q.x - 13 < bx.x1 && bx.y0 < q.y + 15 && q.y - 15 < bx.y1) return false; }
-    return true;
-  };
-  // 從某個角度開始，每次轉 30°（距離不夠再拉遠）找一個不壓到別人的位置
-  var spot = function(u, c, a0, rad) {
-    for (var ring = 0; ring < 3; ring++) {
-      for (var k = 0; k < 12; k++) {
-        var a = a0 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 6, r = rad + ring * 22;
-        var pt = L.point(c.x + r * Math.cos(a) - (u.x0 + u.x1) / 2, c.y + r * Math.sin(a));
-        if (free(boxAt(u, pt))) return pt;
-      }
+  // 人員定位：我的位置、其他人員的目前位置
+  if (_userMarker && gMap.hasLayer(_userMarker) && _userMarker.getElement()) obst.push(elBox(_userMarker.getElement()));
+  if (typeof _trkGroup !== 'undefined' && _trkGroup && gMap.hasLayer(_trkGroup)) {
+    _trkGroup.eachLayer(function(l) {
+      if (l instanceof L.CircleMarker && l.getRadius() >= 8) { var q = gMap.latLngToContainerPoint(l.getLatLng()), r = l.getRadius() + 2; obst.push(bx(q.x - r, q.y - r, q.x + r, q.y + r)); }
+    });
+  }
+  // 2. 每組的大小和組內排法
+  order.forEach(function(u) {
+    u.p = gMap.latLngToContainerPoint(u.ll);
+    u.items.sort(function(a, b) { return (a.kind === 'dose' ? 0 : 1) - (b.kind === 'dose' ? 0 : 1); });
+    u.col = u.items[0].col;
+    var x, y;
+    if (sym) {   // γ 在左、α／β 在右
+      u.w = -1; u.h = 0; u.items.forEach(function(it) { u.w += it.w + 1; u.h = Math.max(u.h, it.h); });
+      x = -u.w / 2; u.items.forEach(function(it) { it.ox = x + it.w / 2; it.oy = 0; x += it.w + 1; });
+    } else {     // 劑量率在上、污染值在下，靠左對齊
+      u.w = 0; u.h = -2; u.items.forEach(function(it) { u.w = Math.max(u.w, it.w); u.h += it.h + 2; });
+      y = -u.h / 2; u.items.forEach(function(it) { it.ox = -u.w / 2 + it.w / 2; it.oy = y + it.h / 2; y += it.h + 2; });
     }
-    return L.point(c.x + rad * Math.cos(a0) - (u.x0 + u.x1) / 2, c.y + rad * Math.sin(a0));
-  };
-  var moveTo = function(u, pt) {
-    var ll = gMap.containerPointToLatLng(pt);
-    u.mks.forEach(function(m) { m.setLatLng(ll); });
-    u.moved = true;
-    placed.push(boxAt(u, pt));
-    L.polyline([u.ll, ll], { color: u.col, weight: 2, opacity: 0.85, dashArray: '5 3', interactive: false }).addTo(_symDecLayer);
-    L.circleMarker(u.ll, { radius: 3.5, color: '#fff', weight: 1.5, fillColor: u.col, fillOpacity: 1, interactive: false }).addTo(_symDecLayer);
-  };
-  // 不必移動的符號先佔位
-  var need = {};
-  Object.keys(groups).forEach(function(g) {
-    var us = groups[g];
-    if (us.length > 1) { us.forEach(function(u) { need[order.indexOf(u)] = { grp: us }; }); return; }
-    var u = us[0], q = null;
-    persons.forEach(function(pp) { if (!q && hitP(u, pp)) q = pp; });
-    if (q) need[order.indexOf(u)] = { person: q };
-    else placed.push(boxAt(u, u.p));
+    u.anc = bx(u.p.x - 6, u.p.y - 6, u.p.x + 6, u.p.y + 6);   // 量測點圓點
+    u.v = -Infinity; u.items.forEach(function(it) { if (!isNaN(it.m._lay.v)) u.v = Math.max(u.v, it.m._lay.v); });
   });
-  Object.keys(groups).forEach(function(g) {
-    var us = groups[g];
-    if (us.length > 1) {
-      // 一群互相重疊：以中心為圓心往四周分開（兩個時左右分開），每個都拉牽引線
-      var cx = 0, cy = 0;
-      us.forEach(function(u) { cx += u.p.x; cy += u.p.y; });
-      var c = L.point(cx / us.length, cy / us.length), rad = Math.max(40, us.length * 15);
-      us.forEach(function(u, k) { moveTo(u, spot(u, c, Math.PI + k * 2 * Math.PI / us.length, rad)); });
+  order.slice().sort(function(a, b) { return a.v - b.v; }).forEach(function(u, i, arr) { u.vr = arr.length > 1 ? i / (arr.length - 1) : 1; });   // 劑量率排名（0 最低、1 最高）
+  var boxAt = function(u, c) { return bx(c.x - u.w / 2, c.y - u.h / 2, c.x + u.w / 2, c.y + u.h / 2); };
+  var ov = function(a, b, g) { return a.x0 < b.x1 + g && b.x0 < a.x1 + g && a.y0 < b.y1 + g && b.y0 < a.y1 + g; };
+  var inView = function(b) { return b.x0 >= 4 && b.y0 >= 4 && b.x1 <= ms.x - 4 && b.y1 <= ms.y - 4; };
+  var segBox = function(a, b, r) {   // 線段是否穿過方框（Liang–Barsky）
+    var t0 = 0, t1 = 1, dx = b.x - a.x, dy = b.y - a.y;
+    var P = [-dx, dx, -dy, dy], Q = [a.x - r.x0, r.x1 - a.x, a.y - r.y0, r.y1 - a.y];
+    for (var i = 0; i < 4; i++) {
+      if (P[i] === 0) { if (Q[i] < 0) return false; continue; }
+      var t = Q[i] / P[i];
+      if (P[i] < 0) { if (t > t1) return false; if (t > t0) t0 = t; } else { if (t < t0) return false; if (t < t1) t1 = t; }
+    }
+    return t1 - t0 > 0.001;
+  };
+  var segX = function(p, q, r, s) {
+    var d = (q.x - p.x) * (s.y - r.y) - (q.y - p.y) * (s.x - r.x);
+    if (!d) return false;
+    var t = ((r.x - p.x) * (s.y - r.y) - (r.y - p.y) * (s.x - r.x)) / d, v = ((r.x - p.x) * (q.y - p.y) - (r.y - p.y) * (q.x - p.x)) / d;
+    return t > 0 && t < 1 && v > 0 && v < 1;
+  };
+  // 3. 偏好方向：擠在一起的點往外（遠離附近的點和圖釘）；附近沒有點時，垂直於「事發地→量測點」
+  var curEv = _events[_curIdx], evCP = (curEv && !isNaN(parseFloat(curEv.lat))) ? gMap.latLngToContainerPoint([parseFloat(curEv.lat), parseFloat(curEv.lng)]) : null;
+  var cx = 0, cy = 0;
+  order.forEach(function(u) { cx += u.p.x; cy += u.p.y; });
+  cx /= order.length; cy /= order.length;
+  order.forEach(function(u) {
+    var vx = 0, vy = 0, n = 0;
+    var push = function(q, w) { var dx = u.p.x - q.x, dy = u.p.y - q.y, d2 = dx * dx + dy * dy; if (d2 > 25600) return; d2 = Math.max(d2, 16); vx += w * dx / d2; vy += w * dy / d2; n++; };
+    order.forEach(function(o) { if (o !== u) push(o.p, 1); });
+    pins.forEach(function(q) { push(q, 2); });
+    if (n && (vx || vy)) u.pref = Math.atan2(vy, vx);
+    else if (evCP && (u.p.x !== evCP.x || u.p.y !== evCP.y)) {
+      var rad = Math.atan2(u.p.y - evCP.y, u.p.x - evCP.x), a1 = rad + Math.PI / 2, a2 = rad - Math.PI / 2;
+      u.pref = Math.sin(a1) < Math.sin(a2) ? a1 : a2;   // 兩個垂直方向取偏上的那個
+    } else u.pref = -Math.PI / 4;
+    u.rc = Math.hypot(u.p.x - cx, u.p.y - cy); u.ang = Math.atan2(u.p.y - cy, u.p.x - cx);
+  });
+  // 4. 符號模式：沒有和別的符號、圖釘、人員重疊的，留在原點不動
+  var fixed = [], movers = [];
+  order.forEach(function(u) {
+    var b = boxAt(u, u.p), hit = false;
+    if (sym) {
+      for (var i = 0; i < order.length && !hit; i++) if (order[i] !== u && ov(b, boxAt(order[i], order[i].p), 1)) hit = true;
+      for (var j = 0; j < obst.length && !hit; j++) if (ov(b, obst[j], 1)) hit = true;
+    }
+    if (sym && !hit) { u.res = { c: u.p, b: b, seg: null }; fixed.push(u); } else movers.push(u);
+  });
+  // 4b. 擠成一團的點（3 個以上、彼此很近）
+  var LINK = sym ? 28 : 36, par = movers.map(function(_, i) { return i; });
+  var find = function(i) { while (par[i] !== i) i = par[i] = par[par[i]]; return i; };
+  for (var i = 0; i < movers.length; i++) for (var j = i + 1; j < movers.length; j++)
+    if (Math.hypot(movers[i].p.x - movers[j].p.x, movers[i].p.y - movers[j].p.y) < LINK) par[find(i)] = find(j);
+  var gs = {};
+  movers.forEach(function(u, i) { var g = find(i); (gs[g] = gs[g] || []).push(u); });
+  var groups = Object.keys(gs).map(function(k) { return gs[k]; }).filter(function(us) { return us.length >= 3; });
+  groups.forEach(function(us) { us.forEach(function(u) { u.big = true; }); });
+  var ringPlaced = [];
+  var doRing = function(groups, base) {
+    var taken = base.map(function(u) { return u.res.b; }), tsegs = base.filter(function(u) { return u.res.seg; }).map(function(u) { return u.res.seg; });
+    groups.slice().sort(function(a, b) { return b.length - a.length; }).forEach(function(us) {
+      var gx = 0, gy = 0, gr = 0;
+      us.forEach(function(u) { gx += u.p.x; gy += u.p.y; });
+      gx /= us.length; gy /= us.length;
+      us.forEach(function(u) { gr = Math.max(gr, Math.hypot(u.p.x - gx, u.p.y - gy)); });
+      us.forEach(function(u) { var dx = u.p.x - gx, dy = u.p.y - gy; u.th = Math.hypot(dx, dy) > 4 ? Math.atan2(dy, dx) : u.pref; });
+      us.sort(function(a, b) { return a.th - b.th; });
+      var n = us.length, ok = false, R = gr + (sym ? 10 : 16), sol = null;
+      var tang = function(u, f) { return Math.abs(u.w / 2 * Math.sin(f)) + Math.abs(u.h / 2 * Math.cos(f)); };
+      var radi = function(u, f) { return Math.abs(u.w / 2 * Math.cos(f)) + Math.abs(u.h / 2 * Math.sin(f)); };
+      for (var tries = 0; tries < 30 && !ok && R <= gr + (sym ? 120 : 150); tries++, R += (sym ? 8 : 14)) {
+        var f = us.map(function(u) { return u.th; });
+        // 在一圈上把相鄰的標籤推開（保持順序）
+        for (var it = 0; it < 80; it++) {
+          var moved = false;
+          for (var k = 0; k < n; k++) {
+            var k2 = (k + 1) % n, d = f[k2] - f[k] + (k2 === 0 ? 2 * Math.PI : 0);
+            if (n === 1) break;
+            var rc = R + 12, need = (tang(us[k], f[k]) + tang(us[k2], f[k2]) + 5) / rc;
+            if (d < need) { var sh = (need - d) / 2 + 1e-4; f[k] -= sh; f[k2] += sh; moved = true; }
+          }
+          if (!moved) break;
+        }
+        // 每個標籤放到圈上；被別的點、標籤擋到就再往外推一點，推不開的交給下面逐一找位置
+        var res = [], miss = 0;
+        for (var m = 0; m < n; m++) {
+          var u = us[m], ff = f[m], got = null;
+          for (var ex = 0; ex <= (sym ? 40 : 80) && !got; ex += (sym ? 8 : 10)) {
+            var rr = R + ex + radi(u, ff);
+            var c = L.point(gx + rr * Math.cos(ff), gy + rr * Math.sin(ff)), b = boxAt(u, c), bad = !inView(b), q;
+            for (q = 0; q < res.length && !bad; q++) if (res[q] && ov(b, res[q].b, 3)) bad = true;
+            for (q = 0; q < taken.length && !bad; q++) if (ov(b, taken[q], 3)) bad = true;
+            for (q = 0; q < obst.length && !bad; q++) if (ov(b, obst[q], 3)) bad = true;
+            for (q = 0; q < order.length && !bad; q++) if (ov(b, order[q].anc, 2)) bad = true;
+            if (bad) continue;
+            var dx = c.x - u.p.x, dy = c.y - u.p.y, dd = Math.hypot(dx, dy) || 1;
+            var t = Math.min(Math.abs(dx) > 1e-6 ? u.w / 2 / Math.abs(dx / dd) : 1e9, Math.abs(dy) > 1e-6 ? u.h / 2 / Math.abs(dy / dd) : 1e9);
+            if (t >= dd) continue;
+            var e = L.point(c.x - t * dx / dd, c.y - t * dy / dd);
+            for (q = 0; q < obst.length && !bad; q++) if (segBox(u.p, e, obst[q])) bad = true;
+            for (q = 0; q < taken.length && !bad; q++) if (segBox(u.p, e, taken[q])) bad = true;
+            for (q = 0; q < res.length && !bad; q++) if (res[q] && segBox(u.p, e, res[q].b)) bad = true;
+            for (q = 0; q < tsegs.length && !bad; q++) if (segBox(tsegs[q].a, tsegs[q].b, b) || segX(u.p, e, tsegs[q].a, tsegs[q].b)) bad = true;
+            if (!bad) got = { c: c, b: b, seg: { a: u.p, b: e }, cost: Math.hypot(e.x - u.p.x, e.y - u.p.y) };
+          }
+          res.push(got); if (!got) miss++;
+        }
+        if (!sol || miss < sol.miss) { sol = res; sol.miss = miss; }
+        if (miss === 0) ok = true;
+      }
+      if (!sol || sol.miss > n / 3) return;   // 排不成一圈：交給下面逐一找位置
+      us.forEach(function(u, m) { if (!sol[m]) return; u.res = sol[m]; u.ring = true; taken.push(sol[m].b); ringPlaced.push(u); });
+    });
+  };
+  // 線的長度上限：符號模式先找 60px 內，不行最多約 130px；數值模式最多約 150px。再遠就不硬拉長線，改併進「＋N 筆」
+  var GAPS = sym ? [8, 14, 20, 27, 34, 41, 47] : [16, 24, 34, 46, 60, 76, 94, 115, 140];
+  var GAPS2 = sym ? [56, 66, 78, 92, 105, 118] : [];
+  var NA = 36;
+  var run = function(seq, base, gl) {
+    var placed = base.map(function(u) { return u.res.b; }), segs = base.filter(function(u) { return u.res.seg; }).map(function(u) { return u.res.seg; }), total = 0, out = [];
+    var tryPlace = function(u, gaps, strict) {
+      var best = null;
+      for (var gi = 0; gi < gaps.length; gi++) {
+        var g = gaps[gi];
+        if (best && g > best.cost) break;
+        for (var k = 0; k < NA; k++) {
+          var a = u.pref + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 2 * Math.PI / NA;
+          var dx = Math.cos(a), dy = Math.sin(a);
+          var t = Math.min(Math.abs(dx) > 1e-6 ? u.w / 2 / Math.abs(dx) : 1e9, Math.abs(dy) > 1e-6 ? u.h / 2 / Math.abs(dy) : 1e9);
+          var c = L.point(u.p.x + (g + t) * dx, u.p.y + (g + t) * dy), e = L.point(u.p.x + g * dx, u.p.y + g * dy), b = boxAt(u, c);
+          if (strict > 0 && !inView(b)) continue;
+          var bad = false, i;
+          for (i = 0; i < placed.length && !bad; i++) if (ov(b, placed[i], 3)) bad = true;
+          for (i = 0; i < obst.length && !bad; i++) if (ov(b, obst[i], 3)) bad = true;
+          for (i = 0; i < order.length && !bad; i++) if (!(u.own && u.own.indexOf(order[i]) >= 0) && ov(b, order[i].anc, order[i] === u ? 0 : 2)) bad = true;
+          if (bad) continue;
+          var cost = g + Math.ceil(k / 2) * (360 / NA) * 0.35, pen = 0;
+          if (strict > 0) {
+            // 正常情況：線不能穿過標籤、圖釘，別人的線也不能穿過這張；真的排不下時（strict 1）改成扣分
+            var thru = 0;
+            for (i = 0; i < placed.length; i++) if (segBox(u.p, e, placed[i])) thru++;
+            for (i = 0; i < obst.length; i++) if (segBox(u.p, e, obst[i])) thru++;
+            for (i = 0; i < segs.length; i++) if (segBox(segs[i].a, segs[i].b, b)) thru++;
+            if (thru && strict > 1) continue;
+            pen += thru * 300;
+            for (i = 0; i < segs.length; i++) if (segX(u.p, e, segs[i].a, segs[i].b)) pen += 150;
+            for (i = 0; i < order.length; i++) if (order[i] !== u && segBox(u.p, e, order[i].anc)) pen += 60;
+          }
+          cost += pen + (strict === 1 ? 800 : strict === 0 ? 2000 : 0);   // 退而求其次的位置要算很貴，比較排列順序時才看得出好壞
+          if (!best || cost < best.cost) best = { cost: cost, c: c, b: b, seg: { a: u.p, b: e } };
+        }
+      }
+      return best;
+    };
+    seq.forEach(function(u) {
+      var r = gl ? (tryPlace(u, gl, 2) || tryPlace(u, gl, 1) || tryPlace(u, gl, 0))   // 「＋N 筆」：一定要找到不重疊的位置
+                 : (tryPlace(u, GAPS, 2) || (GAPS2.length ? tryPlace(u, GAPS2, 2) : null));
+      if (!r) { total += 3000 * (1 + 2 * (u.vr || 0)); out.push([u, null]); return; }   // 數值越高越不該藏起來   // 找不到乾淨的位置：先不顯示，併進「＋N 筆」
+      placed.push(r.b); segs.push(r.seg); total += r.cost; out.push([u, r]);
+    });
+    return { total: total, out: out };
+  };
+  // 5. 逐一找位置：試幾種排列順序，取整體最好的
+  var greedy = function(list, base) {
+    if (!list.length) return;
+    var best = null;
+    var seqs = [
+      list.slice().sort(function(a, b) { return a.rc - b.rc; }),    // 內圈先
+      list.slice().sort(function(a, b) { return b.rc - a.rc; }),    // 外圈先
+      list.slice().sort(function(a, b) { return a.ang - b.ang; }),  // 依方位繞一圈
+      list.slice().sort(function(a, b) { return b.vr - a.vr; })      // 數值高的先
+    ];
+    seqs.forEach(function(sq) { var r = run(sq, base); if (!best || r.total < best.total) best = r; });
+    best.out.forEach(function(x) { x[0].res = x[1]; });
+  };
+  // 先排零散的點（線短、貼近自己的點），再把擠成一團的排成一圈圍在外面，圈上排不下的最後逐一找位置
+  var allMov = movers.slice(), moreUnits = [];
+  var placeAll = function() {
+    allMov.forEach(function(u) { u.res = null; u.ring = false; });
+    ringPlaced = [];
+    var base0 = fixed.concat(moreUnits);
+    var singles = allMov.filter(function(u) { return !u.big; });
+    greedy(singles, base0);
+    var sOk = singles.filter(function(u) { return u.res; });
+    doRing(groups, base0.concat(sOk));
+    greedy(allMov.filter(function(u) { return u.big && !u.ring; }), base0.concat(sOk, ringPlaced));
+  };
+  placeAll();
+  // 排不下的點：附近的併成一張「＋N 筆」。先把這幾張放好（盡量就放在那幾個點中間），其他標籤再重排一次
+  var over = allMov.filter(function(u) { return !u.res; });
+  var moreHtml = function(pu) {
+    var top = null;
+    pu.own.forEach(function(u) { u.items.forEach(function(it) { var l = it.m._lay; if (l.kind === 'dose' && !isNaN(l.v) && (!top || l.v > top.v)) top = { v: l.v, txt: l.txt, col: l.col }; }); });
+    if (!top) top = { txt: pu.own[0].items[0].m._lay.txt, col: pu.own[0].col };
+    return sym ? '<div class="msr-sym msr-more-sym" style="background:' + top.col + '">+' + pu.own.length + '</div>'
+               : '<div class="msr-more" style="border-left-color:' + top.col + '">＋' + pu.own.length + ' 筆<span>最高 ' + _esc(top.txt) + '</span></div>';
+  };
+  if (over.length) {
+    var par2 = over.map(function(_, i) { return i; });
+    var find2 = function(i) { while (par2[i] !== i) i = par2[i] = par2[par2[i]]; return i; };
+    for (var a1 = 0; a1 < over.length; a1++) for (var a2 = a1 + 1; a2 < over.length; a2++)
+      if (Math.hypot(over[a1].p.x - over[a2].p.x, over[a1].p.y - over[a2].p.y) < 60) par2[find2(a1)] = find2(a2);
+    var og = {};
+    over.forEach(function(u, i) { var g = find2(i); (og[g] = og[g] || []).push(u); });
+    Object.keys(og).forEach(function(k) {
+      var us = og[k], gx = 0, gy = 0;
+      us.forEach(function(u) { gx += u.p.x; gy += u.p.y; });
+      gx /= us.length; gy /= us.length;
+      var pu = { p: L.point(gx, gy), own: us, more: true };   // own：「＋N 筆」代表的點，可以蓋在它們上面
+      var mk = L.marker(gMap.containerPointToLatLng(pu.p), { icon: L.divIcon({ className: '', html: moreHtml(pu), iconSize: null, iconAnchor: [0, 0] }), opacity: 0, zIndexOffset: 400 }).addTo(_msrLayLayer);
+      pu.mk = mk; pu.el = mk.getElement(); pu.w = pu.el.offsetWidth; pu.h = pu.el.offsetHeight;
+      pu.pref = (Math.abs(gx - cx) + Math.abs(gy - cy) > 3) ? Math.atan2(gy - cy, gx - cx) : -Math.PI / 4;
+      var base1 = fixed.concat(moreUnits);
+      var cb = boxAt(pu, pu.p), cOk = inView(cb);
+      base1.forEach(function(o) { if (cOk && ov(cb, o.res.b, 3)) cOk = false; });
+      obst.forEach(function(o) { if (cOk && ov(cb, o, 3)) cOk = false; });
+      order.forEach(function(o) { if (cOk && us.indexOf(o) < 0 && ov(cb, o.anc, 2)) cOk = false; });
+      var rr = cOk ? { c: pu.p, b: cb, seg: null }
+                   : run([pu], base1, [6, 14, 24, 36, 50, 66, 85, 110, 140, 180, 230, 290, 360, 450]).out[0][1];
+      if (!rr) { var c0 = L.point(gx, gy - pu.h / 2 - 12); rr = { c: c0, b: boxAt(pu, c0), seg: null }; }
+      pu.res = rr; moreUnits.push(pu);
+    });
+    placeAll();
+    // 重排後：拿到位置的點從「＋N 筆」拿掉；這次才排不下的，併進最近的一張
+    moreUnits.forEach(function(pu) { pu.own = pu.own.filter(function(u) { return !u.res; }); });
+    allMov.forEach(function(u) {
+      if (u.res || moreUnits.some(function(pu) { return pu.own.indexOf(u) >= 0; })) return;
+      var bp = null, bd = 1e9;
+      moreUnits.forEach(function(pu) { var d = Math.hypot(pu.p.x - u.p.x, pu.p.y - u.p.y); if (d < bd) { bd = d; bp = pu; } });
+      bp.own.push(u);
+    });
+    moreUnits = moreUnits.filter(function(pu) { if (!pu.own.length) { pu.mk.remove(); return false; } return true; });
+    // 只剩 1 筆的「＋1」：直接替那一筆找個位置（線可以長一點），找不到才維持「＋1」
+    moreUnits = moreUnits.filter(function(pu) {
+      if (pu.own.length !== 1) return true;
+      var u = pu.own[0], base2 = fixed.concat(allMov.filter(function(o) { return o.res; }), moreUnits.filter(function(o) { return o !== pu; }));
+      var r = run([u], base2, GAPS.concat(GAPS2, sym ? [130, 150, 175, 200] : [170, 205, 245, 290])).out[0][1];
+      if (!r || r.cost >= 800) return true;
+      u.res = r; pu.mk.remove(); return false;
+    });
+  }
+  over = allMov.filter(function(u) { return !u.res; });
+  movers = allMov.filter(function(u) { return u.res; });
+  if (movers.length) {
+    // 解開交叉：兩條指引線交叉、或線穿過別的標籤時，試著把兩組的位置對調（對調後線一定比較短），沒有變好就不換
+    var edgeOf = function(u, c) {
+      var dx = c.x - u.p.x, dy = c.y - u.p.y, d = Math.hypot(dx, dy) || 1; dx /= d; dy /= d;
+      var t = Math.min(Math.abs(dx) > 1e-6 ? u.w / 2 / Math.abs(dx) : 1e9, Math.abs(dy) > 1e-6 ? u.h / 2 / Math.abs(dy) : 1e9);
+      return t >= d ? null : L.point(c.x - t * dx, c.y - t * dy);
+    };
+    var bad = function(u, r) {   // 這一組造成的交叉、穿過標籤數
+      var n = 0;
+      movers.forEach(function(o) {
+        if (o === u || !o.res.seg) return;
+        if (r.seg && segX(r.seg.a, r.seg.b, o.res.seg.a, o.res.seg.b)) n++;
+        if (segBox(o.res.seg.a, o.res.seg.b, r.b)) n++;
+        if (r.seg && segBox(r.seg.a, r.seg.b, o.res.b)) n++;
+      });
+      fixed.forEach(function(o) { if (r.seg && segBox(r.seg.a, r.seg.b, o.res.b)) n++; });
+      return n;
+    };
+    var fits = function(u, b, skip) {
+      if (!inView(b)) return false;
+      for (var i = 0; i < order.length; i++) {
+        var o = order[i];
+        if (ov(b, o.anc, o === u ? 0 : 2)) return false;
+        if (o !== u && o.res && skip.indexOf(o) < 0 && ov(b, o.res.b, 3)) return false;
+      }
+      for (var j = 0; j < obst.length; j++) if (ov(b, obst[j], 3)) return false;
+      for (j = 0; j < moreUnits.length; j++) if (ov(b, moreUnits[j].res.b, 3)) return false;
+      return true;
+    };
+    for (var pass = 0; pass < 6; pass++) {
+      var improved = false;
+      for (var i1 = 0; i1 < movers.length; i1++) for (var i2 = i1 + 1; i2 < movers.length; i2++) {
+        var u1 = movers[i1], u2 = movers[i2], r1 = u1.res, r2 = u2.res;
+        if (!r1.seg || !r2.seg) continue;
+        if (!segX(r1.seg.a, r1.seg.b, r2.seg.a, r2.seg.b) && !segBox(r1.seg.a, r1.seg.b, r2.b) && !segBox(r2.seg.a, r2.seg.b, r1.b)) continue;
+        var e1 = edgeOf(u1, r2.c), e2 = edgeOf(u2, r1.c);
+        if (!e1 || !e2) continue;
+        var n1 = { c: r2.c, b: boxAt(u1, r2.c), seg: { a: u1.p, b: e1 } }, n2 = { c: r1.c, b: boxAt(u2, r1.c), seg: { a: u2.p, b: e2 } };
+        if (!fits(u1, n1.b, [u2]) || !fits(u2, n2.b, [u1]) || ov(n1.b, n2.b, 3)) continue;
+        var before = bad(u1, r1) + bad(u2, r2);
+        u1.res = n1; u2.res = n2;
+        var after = bad(u1, n1) + bad(u2, n2);
+        if (after < before) improved = true; else { u1.res = r1; u2.res = r2; }
+      }
+      if (!improved) break;
+    }
+  }
+  // 6. 套用位置，畫指引線和圓點
+  var lines = [], dots = [];
+  order.forEach(function(u) {
+    var r = u.res;
+    if (!r) {   // 排不下的：標籤先藏起來，只留量測點的圓點
+      u.items.forEach(function(it) { it.el.style.display = 'none'; });
+      dots.push(L.circleMarker(u.ll, { radius: sym ? 3.5 : 5, color: '#fff', weight: sym ? 1.5 : 2, fillColor: u.col, fillOpacity: 1, interactive: false }));
       return;
     }
-    var n = need[order.indexOf(us[0])];
-    if (n && n.person) moveTo(us[0], spot(us[0], n.person, -Math.PI / 3, 40));   // 跟人員定位重疊：人員不動，符號移到旁邊（先試右上方）
+    u.items.forEach(function(it) {
+      it.m.setLatLng(gMap.containerPointToLatLng(L.point(r.c.x + it.ox, r.c.y + it.oy)));
+      it.el.style.marginLeft = (-it.w / 2) + 'px'; it.el.style.marginTop = (-it.h / 2) + 'px';
+      it.m.setOpacity(1);
+    });
+    if (r.seg) {
+      lines.push(L.polyline([u.ll, gMap.containerPointToLatLng(r.seg.b)], { color: u.col, weight: 2, opacity: 0.9, dashArray: '5 3', interactive: false }));
+      dots.push(L.circleMarker(u.ll, { radius: sym ? 3.5 : 5, color: '#fff', weight: sym ? 1.5 : 2, fillColor: u.col, fillOpacity: 1, interactive: false }));
+    }
   });
+  // 7. 「＋N 筆」：滑鼠移過去看清單，點一下放大到看得清楚
+  var mores = [];
+  moreUnits.forEach(function(pu) {
+    var mk = pu.mk, el = pu.el, rr = pu.res;
+    el.innerHTML = moreHtml(pu);   // 筆數可能在重排後變了
+    mk.setLatLng(gMap.containerPointToLatLng(rr.c));
+    el.style.marginLeft = (-el.offsetWidth / 2) + 'px'; el.style.marginTop = (-el.offsetHeight / 2) + 'px';
+    mk.setOpacity(1);
+    if (rr.seg) lines.push(L.polyline([gMap.containerPointToLatLng(pu.p), gMap.containerPointToLatLng(rr.seg.b)], { color: '#64748b', weight: 1.5, opacity: 0.8, dashArray: '2 4', interactive: false }));
+    var lst = pu.own.slice().sort(function(a, b) { return b.v - a.v; }).map(function(u) { return u.items.map(function(it) { return it.m._lay.txt; }).join('　'); });
+    mk.bindTooltip('<div style="line-height:1.55"><b>這裡還有 ' + pu.own.length + ' 筆，點一下放大</b><br>' + lst.slice(0, 15).map(_esc).join('<br>') + (lst.length > 15 ? '<br>…' : '') + '</div>', { direction: 'top', offset: [0, -el.offsetHeight / 2] });
+    var bnds = L.latLngBounds(pu.own.map(function(u) { return u.ll; }));
+    mk.on('click', function() { gMap.fitBounds(bnds.pad(0.6), { maxZoom: Math.min(gMap.getMaxZoom(), gMap.getZoom() + 3) }); });
+    mores.push(mk);
+  });
+  lines.forEach(function(l) { l.addTo(_msrLayLayer); });
+  dots.forEach(function(d) { d.addTo(_msrLayLayer); });
+  mores.forEach(function(m) { if (m.getElement()) m.getElement().style.zIndex = 900; });
 }
 function _msrSymHtml(sym, col, badge) {
   return '<div class="msr-sym" style="background:' + col + '">' + (badge || '') + sym + '</div>';
@@ -4057,7 +4355,7 @@ function clusterMsrPoints(valid, mode) {
 
 function renderMsrMarkers(eventId) {
   var _msrMarkers = _bucketClear(_msrStore, eventId);   // 這個事件自己的量測標記
-  _symDeclutterSoon();   // 符號模式：畫完後檢查重疊（排在這次繪製之後執行）
+  _msrLayoutSoon();   // 畫完後統一排標籤位置（排在這次繪製之後執行）
   if (!_evShownById(eventId)) return;                    // 不在地圖上的事件不畫
   // 圖層關閉時不渲染
   var evIdx = _events.findIndex ? _events.findIndex(function(e){return e.id===eventId;}) :
@@ -4130,241 +4428,29 @@ function renderMsrMarkers(eventId) {
   // 把 valid 替換成 singles，繼續原本流程
   valid = singles;
 
-  var LW = _msrSym ? 27 : 144, LH = _msrSym ? 27 : 34;  // 標籤估計寬高（px）；符號模式是 25px 的圓
-  var DOT_R = 14;          // 量測點圓圈佔位半徑
-  var EV_R  = 26;          // 事發地點佔位半徑
-
-  // ★ 固定虛線長度：60px（不隨縮放變，保持視覺一致）
-  var LINE_LEN = 55;
-  var R_MAX    = LINE_LEN + 300; // 放大可推範圍，避免重疊
-
-  // ★ 使用 containerPoint（容器像素座標），確保 clamp 與碰撞在同一座標系
-  var pts = valid.map(function(msr) {
-    var ll = L.latLng(parseFloat(msr.lat), parseFloat(msr.lng));
-    return { msr: msr, ll: ll, cp: gMap.latLngToContainerPoint(ll) };
-  });
-
-  var mSize = gMap.getSize();  // {x: width, y: height}
-  var PAD   = 6;
-
-  // ★ 量測點本身在螢幕外則跳過（不強制拉進來）
-  pts = pts.filter(function(pt) {
-    var margin = DOT_R + 4;
-    return pt.cp.x >= -margin && pt.cp.x <= mSize.x + margin &&
-           pt.cp.y >= -margin && pt.cp.y <= mSize.y + margin;
-  });
-
-  function rectsOverlap(a, b) {
-    var GAP = 10;
-    return !(a.x + a.w + GAP < b.x || b.x + b.w + GAP < a.x ||
-             a.y + a.h + GAP < b.y || b.y + b.h + GAP < a.y);
-  }
-
-  function clamp(cx, cy) {
-    cx = Math.max(LW/2 + PAD, Math.min(mSize.x - LW/2 - PAD, cx));
-    cy = Math.max(LH/2 + PAD, Math.min(mSize.y - LH/2 - PAD, cy));
-    return { x: cx, y: cy };
-  }
-
-  // ★ 判斷線段 (ax,ay)→(bx,by) 是否穿過以 (cx,cy) 為圓心 r 為半徑的圓
-  function lineIntersectsCircle(ax, ay, bx, by, cx, cy, r) {
-    var dx = bx - ax, dy = by - ay;
-    var fx = ax - cx, fy = ay - cy;
-    var a = dx*dx + dy*dy;
-    if (a === 0) return Math.hypot(fx, fy) < r;
-    var b = 2*(fx*dx + fy*dy);
-    var cc = fx*fx + fy*fy - r*r;
-    var disc = b*b - 4*a*cc;
-    if (disc < 0) return false;
-    var sq = Math.sqrt(disc);
-    var t1 = (-b - sq) / (2*a);
-    var t2 = (-b + sq) / (2*a);
-    return (t1 >= 0 && t1 <= 1) || (t2 >= 0 && t2 <= 1) || (t1 < 0 && t2 > 1);
-  }
-
-  // 建立禁區圓清單（事發地點）
-  var forbidCircles = [];
-  _events.forEach(function(ev) {
-    if (isNaN(parseFloat(ev.lat))) return;
-    var ep = gMap.latLngToContainerPoint(L.latLng(parseFloat(ev.lat), parseFloat(ev.lng)));
-    forbidCircles.push({ x: ep.x, y: ep.y, r: EV_R });
-  });
-
-  // ── 已佔位清單（容器像素座標）──
-  var placed = [];
-
-  // 量測點圓圈
-  pts.forEach(function(pt) {
-    placed.push({ x: pt.cp.x - DOT_R, y: pt.cp.y - DOT_R, w: DOT_R*2, h: DOT_R*2 });
-  });
-
-  // 事發地點（不隨 zoom 做 100m 禁區，只保護圖釘本身）
-  _events.forEach(function(ev) {
-    if (isNaN(parseFloat(ev.lat))) return;
-    var ep = gMap.latLngToContainerPoint(L.latLng(parseFloat(ev.lat), parseFloat(ev.lng)));
-    placed.push({ x: ep.x - EV_R, y: ep.y - EV_R, w: EV_R*2, h: EV_R*2 });
-  });
-
-  // 依數值大小排序（高→低），大值優先
-  pts.sort(function(a, b) {
-    return parseFloat(b.msr.value) - parseFloat(a.msr.value);
-  });
-
-  // 當前事發點容器座標
-  var curEv = _events[_curIdx];
-  var evCP = (curEv && !isNaN(parseFloat(curEv.lat)))
-    ? gMap.latLngToContainerPoint(L.latLng(parseFloat(curEv.lat), parseFloat(curEv.lng)))
-    : null;
-
-  // 候選角度：以「垂直於徑向」為基準，往兩側每 20° 展開
-  function buildAngles(base) {
-    var angles = [base, base + 180];
-    for (var a = 20; a < 180; a += 20) {
-      angles.push(base + a);
-      angles.push(base - a);
-    }
-    return angles;
-  }
-
-  pts.forEach(function(pt) {
-    // 最佳起始角 = 垂直於「事發點→量測點」的徑向
-    var baseAngle;
-    if (evCP) {
-      var dx = pt.cp.x - evCP.x, dy = pt.cp.y - evCP.y;
-      var radial = Math.atan2(dy, dx) * 180 / Math.PI;
-      // 選垂直方向（+90 或 -90）中，遠離其他量測點的那個
-      var perp1 = radial + 90, perp2 = radial - 90;
-      var score1 = 0, score2 = 0;
-      pts.forEach(function(other) {
-        if (other === pt) return;
-        var r1 = Math.hypot(pt.cp.x + LINE_LEN*Math.cos(perp1*Math.PI/180) - other.cp.x,
-                             pt.cp.y + LINE_LEN*Math.sin(perp1*Math.PI/180) - other.cp.y);
-        var r2 = Math.hypot(pt.cp.x + LINE_LEN*Math.cos(perp2*Math.PI/180) - other.cp.x,
-                             pt.cp.y + LINE_LEN*Math.sin(perp2*Math.PI/180) - other.cp.y);
-        score1 += r1; score2 += r2;
-      });
-      baseAngle = (score1 >= score2) ? perp1 : perp2;
-    } else {
-      // fallback：遠離其他量測點
-      var ox = 0, oy = 0;
-      pts.forEach(function(other) {
-        if (other === pt) return;
-        var d = Math.hypot(pt.cp.x - other.cp.x, pt.cp.y - other.cp.y) || 1;
-        ox += (pt.cp.x - other.cp.x)/d;
-        oy += (pt.cp.y - other.cp.y)/d;
-      });
-      baseAngle = (ox||oy) ? Math.atan2(oy,ox)*180/Math.PI : -45;
-    }
-
-    var angles = buildAngles(baseAngle);
-    var placed_ok = false;
-
-    outer3:
-    for (var r = LINE_LEN; r <= R_MAX; r += 8) {
-      for (var ai = 0; ai < angles.length; ai++) {
-        var rad = angles[ai] * Math.PI / 180;
-        var cx  = pt.cp.x + r * Math.cos(rad);
-        var cy  = pt.cp.y + r * Math.sin(rad);
-        var cl  = clamp(cx, cy);
-        var rect = { x: cl.x - LW/2, y: cl.y - LH/2, w: LW, h: LH };
-        var clash = false;
-        for (var pi = 0; pi < placed.length; pi++) {
-          if (rectsOverlap(rect, placed[pi])) { clash = true; break; }
-        }
-        // ★ 檢查虛線是否穿過事發地點禁區
-        if (!clash) {
-          for (var ci = 0; ci < forbidCircles.length; ci++) {
-            var fc = forbidCircles[ci];
-            if (lineIntersectsCircle(pt.cp.x, pt.cp.y, cl.x, cl.y, fc.x, fc.y, fc.r)) {
-              clash = true; break;
-            }
-          }
-        }
-        if (!clash) {
-          placed.push(rect);
-          // ★ 用 containerPointToLatLng 轉回地理座標
-          pt.offLL = gMap.containerPointToLatLng(L.point(cl.x, cl.y));
-          placed_ok = true;
-          break outer3;
-        }
-      }
-    }
-    if (!placed_ok) {
-      // fallback：忽略禁區，只保證不和其他標籤重疊，取最近可放位置
-      outer4:
-      for (var r2 = LINE_LEN; r2 <= R_MAX + 80; r2 += 8) {
-        for (var ai2 = 0; ai2 < angles.length; ai2++) {
-          var rad2 = angles[ai2] * Math.PI / 180;
-          var cx2 = pt.cp.x + r2 * Math.cos(rad2);
-          var cy2 = pt.cp.y + r2 * Math.sin(rad2);
-          var cl2 = clamp(cx2, cy2);
-          var rect2 = { x: cl2.x - LW/2, y: cl2.y - LH/2, w: LW, h: LH };
-          var clash2 = false;
-          for (var pi2 = 0; pi2 < placed.length; pi2++) {
-            if (rectsOverlap(rect2, placed[pi2])) { clash2 = true; break; }
-          }
-          if (!clash2) {
-            placed.push(rect2);
-            pt.offLL = gMap.containerPointToLatLng(L.point(cl2.x, cl2.y));
-            break outer4;
-          }
-        }
-      }
-      if (!pt.offLL) {
-        var cl0 = clamp(pt.cp.x + LINE_LEN * Math.cos(baseAngle*Math.PI/180),
-                        pt.cp.y + LINE_LEN * Math.sin(baseAngle*Math.PI/180));
-        placed.push({ x: cl0.x - LW/2, y: cl0.y - LH/2, w: LW, h: LH });
-        pt.offLL = gMap.containerPointToLatLng(L.point(cl0.x, cl0.y));
-      }
-    }
-  });
-  // ── 渲染三件組：圓點 + 指引線 + 標籤 ──
-  pts.forEach(function(pt) {
-    var msr = pt.msr;
+  // 標籤先放在回報位置、先不顯示；位置由 _msrLayout() 統一排（和污染值一起排，彼此不重疊）
+  var mSize = gMap.getSize(), MARGIN = 18;
+  valid.forEach(function(msr) {
+    var ll = L.latLng(parseFloat(msr.lat), parseFloat(msr.lng)), cp = gMap.latLngToContainerPoint(ll);
+    if (cp.x < -MARGIN || cp.x > mSize.x + MARGIN || cp.y < -MARGIN || cp.y > mSize.y + MARGIN) return;   // 量測點在螢幕外就不畫
     var val = parseFloat(msr.value);
     var hasVal = !isNaN(val) && String(msr.value).trim() !== '' && String(msr.value).trim() !== 'NaN';
     var col = !hasVal ? '#94a3b8' : (val >= DOSE_TH.hot ? '#dc2626' : val >= DOSE_TH.warm ? '#f97316' : '#16a34a');
-    var offLL = pt.offLL;
-
-    // 圓點
-    var dotIcon = L.divIcon({
-      className: '',
-      html: '<div style="width:13px;height:13px;background:' + col + ';' +
-            'border:2.5px solid white;border-radius:50%;' +
-            'box-shadow:0 1px 6px rgba(0,0,0,.5)"></div>',
-      iconSize: [13,13], iconAnchor: [6,6]
-    });
-    if (!_msrSym) {   // 符號模式：不畫圓點和指引線，符號直接放在回報位置
-      _msrMarkers.push(L.marker(pt.ll, { icon: dotIcon, interactive: false }).addTo(gMap));
-
-      // 指引線
-      _msrMarkers.push(L.polyline([pt.ll, offLL], {
-        color: col, weight: 2.5, opacity: 0.85, dashArray: '6 3'
-      }).addTo(gMap));
-    }
-
     // 數值標籤（有值顯示劑量率，無值顯示回報者）
     var labelContent = hasVal
       ? ('<span style="font-size:13px;font-weight:800;color:#1e2a3a;font-family:ui-monospace,monospace">' +
          _fmtDose(val).val + '</span>' +
          '<span style="font-size:10px;color:#6b7a92;font-family:ui-monospace,monospace">' + _fmtDose(val).unit + '</span>')
       : ('<span style="font-size:12px;color:#94a3b8;font-family:inherit">' + (msr.reporter||'回報') + '</span>');
-    var labelIcon = _msrSym
-      ? L.divIcon({ className: '', html: _msrSymHtml('γ', col, _msrNewBadge(msr)), iconSize: [25, 25],
-          // 同一筆也有污染值、且污染值圖層開著：γ 往左、α／β 往右，兩個並排在回報位置
-          iconAnchor: (evIdx >= 0 && isLayerOn(evIdx, 'msr_contam') && String(msr.contamination || '').trim()) ? [25.5, 12.5] : [12.5, 12.5] })
-      : L.divIcon({
-      className: '',
-      html: '<div style="position:relative;background:white;border-left:4px solid ' + col + ';' +
-            'border-radius:5px;padding:4px 10px 4px 8px;' +
-            'box-shadow:0 2px 8px rgba(0,0,0,.22);' +
-            'white-space:nowrap;display:inline-flex;align-items:baseline;gap:3px;">' +
-            _msrNewBadge(msr) + labelContent +
-            '</div>',
-      iconAnchor: [LW/2, LH/2]
-    });
-    var label = L.marker(_msrSym ? pt.ll : offLL, { icon: labelIcon }).addTo(gMap);
-    if (_msrSym) label._sym = { ll: pt.ll, rid: _symRid(msr), col: col, dx: (labelIcon.options.iconAnchor[0] - 12.5) };
+    var html = _msrSym
+      ? _msrSymHtml('γ', col, _msrNewBadge(msr))
+      : '<div style="position:relative;background:white;border-left:4px solid ' + col + ';' +
+        'border-radius:5px;padding:4px 10px 4px 8px;' +
+        'box-shadow:0 2px 8px rgba(0,0,0,.22);' +
+        'white-space:nowrap;display:inline-flex;align-items:baseline;gap:3px;">' +
+        _msrNewBadge(msr) + labelContent + '</div>';
+    var label = L.marker(ll, { icon: L.divIcon({ className: '', html: html, iconSize: null, iconAnchor: [0, 0] }), opacity: 0 }).addTo(gMap);
+    label._lay = { ll: ll, rid: _symRid(msr), col: col, kind: 'dose', v: hasVal ? val : NaN, txt: hasVal ? _fmtDoseStr(msr.value) : (msr.reporter || '回報') };
     // 滑鼠移過去（手機點一下）：數值、回報人員、回報時間；符號、數值兩種模式都一樣，不另外跳出說明框
     label.bindTooltip(_msrHoverHtml(msr, hasVal ? _fmtDoseStr(msr.value) : '（未填劑量率）'), { direction: 'top', offset: [0, _msrSym ? -11 : -14] });
     _msrMarkers.push(label);
@@ -4473,7 +4559,7 @@ var _msrContamMarkers = [];
 function renderMsrContamLayer(idx) {
   var _ev0 = _events[idx];
   var _msrContamMarkers = _ev0 ? _bucketClear(_msrContamStore, _ev0.id) : [];
-  _symDeclutterSoon();   // 符號模式：畫完後檢查重疊
+  _msrLayoutSoon();   // 畫完後統一排標籤位置
   if (!_ev0 || !isEventShown(idx)) return;
   if (!isLayerOn(idx, 'msr_contam')) return;
   var ev = _events[idx];
@@ -4489,186 +4575,27 @@ function renderMsrContamLayer(idx) {
   });
   if (!valid.length) return;
 
-  // 與 renderMsrMarkers 相同的防重疊常數
-  var LW = _msrSym ? 27 : 120, LH = _msrSym ? 27 : 28;   // 符號模式是 25px 的圓
-  var DOT_R  = 7;
-  var LINE_LEN = 55;
-  var R_MAX    = LINE_LEN + 300;
-  var PAD      = 6;
-  var EV_R     = 26;
-  var mSize    = gMap.getSize();
-
-  var pts = valid.map(function(msr) {
-    var ll = L.latLng(parseFloat(msr.lat), parseFloat(msr.lng));
-    return { msr: msr, ll: ll, cp: gMap.latLngToContainerPoint(ll) };
-  });
-
-  // 過濾螢幕外的點
-  pts = pts.filter(function(pt) {
-    var m = DOT_R + 4;
-    return pt.cp.x >= -m && pt.cp.x <= mSize.x + m &&
-           pt.cp.y >= -m && pt.cp.y <= mSize.y + m;
-  });
-  if (!pts.length) return;
-
-  // ── 與 renderMsrMarkers 完全相同的輔助函數 ──
-  function rectsOverlap(a, b) {
-    var GAP = 10;
-    return !(a.x+a.w+GAP < b.x || b.x+b.w+GAP < a.x ||
-             a.y+a.h+GAP < b.y || b.y+b.h+GAP < a.y);
-  }
-  function clamp(cx, cy) {
-    cx = Math.max(LW/2+PAD, Math.min(mSize.x-LW/2-PAD, cx));
-    cy = Math.max(LH/2+PAD, Math.min(mSize.y-LH/2-PAD, cy));
-    return { x: cx, y: cy };
-  }
-  function lineIntersectsCircle(ax, ay, bx, by, cx, cy, r) {
-    var dx=bx-ax, dy=by-ay, fx=ax-cx, fy=ay-cy, a=dx*dx+dy*dy;
-    if (a===0) return Math.hypot(fx,fy)<r;
-    var b=2*(fx*dx+fy*dy), cc=fx*fx+fy*fy-r*r, disc=b*b-4*a*cc;
-    if (disc<0) return false;
-    var sq=Math.sqrt(disc), t1=(-b-sq)/(2*a), t2=(-b+sq)/(2*a);
-    return (t1>=0&&t1<=1)||(t2>=0&&t2<=1)||(t1<0&&t2>1);
-  }
-  function buildAngles(base) {
-    var arr = [base, base+180];
-    for (var d=20; d<180; d+=20) { arr.push(base+d); arr.push(base-d); }
-    return arr;
-  }
-
-  // 禁區（事發地點）
-  var forbidCircles = [];
-  _events.forEach(function(e2) {
-    if (isNaN(parseFloat(e2.lat))) return;
-    var ep = gMap.latLngToContainerPoint(L.latLng(parseFloat(e2.lat), parseFloat(e2.lng)));
-    forbidCircles.push({ x: ep.x, y: ep.y, r: EV_R });
-  });
-
-  // 已佔位清單
-  var placed = [];
-  pts.forEach(function(pt) {
-    placed.push({ x: pt.cp.x-DOT_R, y: pt.cp.y-DOT_R, w: DOT_R*2, h: DOT_R*2 });
-  });
-  _events.forEach(function(e2) {
-    if (isNaN(parseFloat(e2.lat))) return;
-    var ep = gMap.latLngToContainerPoint(L.latLng(parseFloat(e2.lat), parseFloat(e2.lng)));
-    placed.push({ x: ep.x-EV_R, y: ep.y-EV_R, w: EV_R*2, h: EV_R*2 });
-  });
-
-  var curEv  = _events[idx];
-  var evCP   = (curEv && !isNaN(parseFloat(curEv.lat)))
-    ? gMap.latLngToContainerPoint(L.latLng(parseFloat(curEv.lat), parseFloat(curEv.lng)))
-    : null;
-
-  // ── 計算每個點的最佳放置位置 ──
-  pts.forEach(function(pt) {
-    var baseAngle;
-    if (evCP) {
-      var dx=pt.cp.x-evCP.x, dy=pt.cp.y-evCP.y;
-      var radial=Math.atan2(dy,dx)*180/Math.PI;
-      var p1=radial+90, p2=radial-90, s1=0, s2=0;
-      pts.forEach(function(o) {
-        if (o===pt) return;
-        s1+=Math.hypot(pt.cp.x+LINE_LEN*Math.cos(p1*Math.PI/180)-o.cp.x, pt.cp.y+LINE_LEN*Math.sin(p1*Math.PI/180)-o.cp.y);
-        s2+=Math.hypot(pt.cp.x+LINE_LEN*Math.cos(p2*Math.PI/180)-o.cp.x, pt.cp.y+LINE_LEN*Math.sin(p2*Math.PI/180)-o.cp.y);
-      });
-      baseAngle = (s1>=s2) ? p1 : p2;
-    } else {
-      var ox=0, oy=0;
-      pts.forEach(function(o) {
-        if (o===pt) return;
-        var d=Math.hypot(pt.cp.x-o.cp.x, pt.cp.y-o.cp.y)||1;
-        ox+=(pt.cp.x-o.cp.x)/d; oy+=(pt.cp.y-o.cp.y)/d;
-      });
-      baseAngle = (ox||oy) ? Math.atan2(oy,ox)*180/Math.PI : -45;
-    }
-
-    var angles = buildAngles(baseAngle);
-    var done = false;
-    var rr, ai, rad, cl, rect, clash, pi, ci, fc;
-
-    // 第一輪：避開禁區
-    search1:
-    for (rr=LINE_LEN; rr<=R_MAX; rr+=8) {
-      for (ai=0; ai<angles.length; ai++) {
-        rad=angles[ai]*Math.PI/180;
-        cl=clamp(pt.cp.x+rr*Math.cos(rad), pt.cp.y+rr*Math.sin(rad));
-        rect={ x:cl.x-LW/2, y:cl.y-LH/2, w:LW, h:LH };
-        clash=false;
-        for (pi=0; pi<placed.length; pi++) { if (rectsOverlap(rect,placed[pi])) { clash=true; break; } }
-        if (!clash) {
-          for (ci=0; ci<forbidCircles.length; ci++) {
-            fc=forbidCircles[ci];
-            if (lineIntersectsCircle(pt.cp.x,pt.cp.y,cl.x,cl.y,fc.x,fc.y,fc.r)) { clash=true; break; }
-          }
-        }
-        if (!clash) { placed.push(rect); pt.offLL=gMap.containerPointToLatLng(L.point(cl.x,cl.y)); done=true; break search1; }
-      }
-    }
-    // 第二輪 fallback：忽略禁區
-    if (!done) {
-      search2:
-      for (rr=LINE_LEN; rr<=R_MAX+80; rr+=8) {
-        for (ai=0; ai<angles.length; ai++) {
-          rad=angles[ai]*Math.PI/180;
-          cl=clamp(pt.cp.x+rr*Math.cos(rad), pt.cp.y+rr*Math.sin(rad));
-          rect={ x:cl.x-LW/2, y:cl.y-LH/2, w:LW, h:LH };
-          clash=false;
-          for (pi=0; pi<placed.length; pi++) { if (rectsOverlap(rect,placed[pi])) { clash=true; break; } }
-          if (!clash) { placed.push(rect); pt.offLL=gMap.containerPointToLatLng(L.point(cl.x,cl.y)); done=true; break search2; }
-        }
-      }
-    }
-    if (!done) {
-      cl=clamp(pt.cp.x+LINE_LEN*Math.cos(baseAngle*Math.PI/180), pt.cp.y+LINE_LEN*Math.sin(baseAngle*Math.PI/180));
-      placed.push({ x:cl.x-LW/2, y:cl.y-LH/2, w:LW, h:LH });
-      pt.offLL=gMap.containerPointToLatLng(L.point(cl.x,cl.y));
-    }
-  });
-
-  // ── 渲染：圓點 + 指引線 + 標籤 ──
-  pts.forEach(function(pt) {
-    var msr    = pt.msr;
+  // 標籤先放在回報位置、先不顯示；位置由 _msrLayout() 統一排（和劑量率一起排，同一筆回報會併成一組）
+  var mSize = gMap.getSize(), MARGIN = 18;
+  valid.forEach(function(msr) {
+    var ll = L.latLng(parseFloat(msr.lat), parseFloat(msr.lng)), cp = gMap.latLngToContainerPoint(ll);
+    if (cp.x < -MARGIN || cp.x > mSize.x + MARGIN || cp.y < -MARGIN || cp.y > mSize.y + MARGIN) return;   // 量測點在螢幕外就不畫
     var contam = (msr.contamination || '').trim();
     var isAlpha = contam.indexOf('α') >= 0;
     var col    = _msrSym ? _contamColor(contam) : (isAlpha ? '#7c3aed' : '#0ea5e9');   // 符號模式：底色依污染閾值
-    var offLL  = pt.offLL;
-
-    // 圓點（與劑量率點樣式一致）
-    var dotIcon = L.divIcon({
-      className: '',
-      html: '<div style="width:13px;height:13px;background:' + col + ';' +
-            'border:2.5px solid white;border-radius:50%;' +
-            'box-shadow:0 1px 6px rgba(0,0,0,.5)"></div>',
-      iconSize: [13,13], iconAnchor: [6,6]
-    });
-    if (!_msrSym) {   // 符號模式：不畫圓點和指引線，符號直接放在回報位置
-      _msrContamMarkers.push(L.marker(pt.ll, { icon: dotIcon, interactive: false }).addTo(gMap));
-
-      // 指引線
-      _msrContamMarkers.push(L.polyline([pt.ll, offLL], {
-        color: col, weight: 2.5, opacity: 0.85, dashArray: '6 3'
-      }).addTo(gMap));
-    }
-    // 同一筆回報也有劑量率、且劑量率圖層開著：γ 往左、污染符號往右並排（new 標記只留在 γ 上）
-    var _symShift = _msrSym && isLayerOn(idx, 'msr') && String(msr.value == null ? '' : msr.value).trim() !== '' && !isNaN(parseFloat(msr.value));
-
-    // 標籤：用 display:inline-flex 讓白框自動包住文字（同劑量率標籤的做法）
-    var labelIcon = _msrSym
-      ? L.divIcon({ className: '', html: _msrSymHtml(_contamParse(contam).type || '?', col, _symShift ? '' : _msrNewBadge(msr)), iconSize: [25, 25], iconAnchor: _symShift ? [-0.5, 12.5] : [12.5, 12.5] })
-      : L.divIcon({
-      className: '',
-      html: '<div style="position:relative;background:white;border-left:4px solid ' + col + ';' +
-            'border-radius:5px;padding:4px 10px 4px 8px;' +
-            'box-shadow:0 2px 8px rgba(0,0,0,.22);' +
-            'white-space:nowrap;display:inline-flex;align-items:center;' +
-            'font-size:11px;font-weight:800;color:' + col + ';' +
-            'font-family:ui-monospace,monospace">' +
-            _msrNewBadge(msr) + _esc(contam) + '</div>',
-      iconAnchor: [LW/2, LH/2]
-    });
-    var mk = L.marker(_msrSym ? pt.ll : offLL, { icon: labelIcon }).addTo(gMap);
-    if (_msrSym) mk._sym = { ll: pt.ll, rid: _symRid(msr), col: col, dx: (labelIcon.options.iconAnchor[0] - 12.5) };
+    // 同一筆回報也有劑量率、且劑量率圖層開著：new 標記只留在劑量率上
+    var hasDose = isLayerOn(idx, 'msr') && String(msr.value == null ? '' : msr.value).trim() !== '' && !isNaN(parseFloat(msr.value));
+    var html = _msrSym
+      ? _msrSymHtml(_contamParse(contam).type || '?', col, hasDose ? '' : _msrNewBadge(msr))
+      : '<div style="position:relative;background:white;border-left:4px solid ' + col + ';' +
+        'border-radius:5px;padding:4px 10px 4px 8px;' +
+        'box-shadow:0 2px 8px rgba(0,0,0,.22);' +
+        'white-space:nowrap;display:inline-flex;align-items:center;' +
+        'font-size:11px;font-weight:800;color:' + col + ';' +
+        'font-family:ui-monospace,monospace">' +
+        (hasDose ? '' : _msrNewBadge(msr)) + _esc(contam) + '</div>';
+    var mk = L.marker(ll, { icon: L.divIcon({ className: '', html: html, iconSize: null, iconAnchor: [0, 0] }), opacity: 0 }).addTo(gMap);
+    mk._lay = { ll: ll, rid: _symRid(msr), col: col, kind: 'contam', v: NaN, txt: contam };
     mk.bindTooltip(_msrHoverHtml(msr, contam), { direction: 'top', offset: [0, _msrSym ? -11 : -14] });   // 數值、回報人員、回報時間
     _msrContamMarkers.push(mk);
   });
@@ -7841,7 +7768,7 @@ document.addEventListener('DOMContentLoaded', function() {
       _events.forEach(function(ev, evIdx) {
         if (isLayerOn(evIdx, 'msr')) renderMsrMarkers(ev.id);
       });
-      _symDeclutterSoon();   // 縮放後符號在螢幕上的距離變了，重新檢查重疊
+      _msrLayoutSoon();   // 縮放後標籤在螢幕上的距離變了，重新排
     });
     gMap.on('dragstart',  function() {
       hideCtxMenu();
@@ -7994,7 +7921,7 @@ function initUserLocation() {
 
       if (_userMarker) {
         _userMarker.setLatLng([lat, lng]);
-        if (_msrSym) _symDeclutterSoon();   // 我的位置移動：符號重疊要重新檢查
+        _msrLayoutSoon();   // 我的位置移動：標籤不能壓到藍點，重新排
       } else {
         var icon = L.divIcon({
           className: '',
@@ -8002,7 +7929,7 @@ function initUserLocation() {
           iconSize: [20, 20], iconAnchor: [10, 10]
         });
         _userMarker = L.marker([lat, lng], { icon: icon, zIndexOffset: 500 }).addTo(gMap);
-        _symDeclutterSoon();
+        _msrLayoutSoon();
         _userMarker.bindTooltip('您的位置', { direction: 'top', offset: [0, -12] });
       }
 
@@ -11347,7 +11274,7 @@ function _trkColor(key) {
 function _trkDraw(tracks) {
   if (!_trkGroup) _trkGroup = L.layerGroup().addTo(gMap);
   _trkGroup.clearLayers();
-  _symDeclutterSoon();   // 人員位置更新後重新檢查符號重疊
+  _msrLayoutSoon();   // 人員位置更新後重新排標籤
   var nowMs = Date.now();
   tracks.forEach(function(t) {
     var pts = t.points || [];
