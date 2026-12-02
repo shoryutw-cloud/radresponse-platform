@@ -1338,12 +1338,17 @@ function _contamColor(s) {
 }
 
 // ── 量測標籤顯示方式：數值（預設）或符號（圓圈裡 γ／α／β）；記在這台裝置 ──
-var _msrSym = false;
-try { _msrSym = localStorage.getItem('msrSymMode') === '1'; } catch(e) {}
-function setMsrSym(on) {
-  _msrSym = !!on;
-  try { localStorage.setItem('msrSymMode', on ? '1' : '0'); } catch(e) {}
-  document.querySelectorAll('.msr-seg button').forEach(function(b) { b.classList.toggle('on', (b.getAttribute('data-sym') === '1') === _msrSym); });
+// 三種：'0' 數值（預設）、'1' 符號、'2' 只顯示圓點（再點一次已選的「數值」或「符號」就變成只剩圓點）
+var _msrMode = '0';
+try { _msrMode = localStorage.getItem('msrSymMode') || '0'; } catch(e) {}
+if (['0', '1', '2'].indexOf(_msrMode) < 0) _msrMode = '0';
+var _msrSym = _msrMode === '1', _msrDot = _msrMode === '2';
+function setMsrSym(on) { setMsrMode(on ? '1' : '0'); }
+function clickMsrMode(m) { setMsrMode(_msrMode === m ? '2' : m); }   // 點已選的那一個 → 只剩圓點
+function setMsrMode(m) {
+  _msrMode = m; _msrSym = m === '1'; _msrDot = m === '2';
+  try { localStorage.setItem('msrSymMode', m); } catch(e) {}
+  document.querySelectorAll('.msr-seg button').forEach(function(b) { b.classList.toggle('on', b.getAttribute('data-sym') === m); });
   _rerenderMsrAll();
 }
 function _rerenderMsrAll() {
@@ -1405,23 +1410,23 @@ function _msrLayout() {
     });
   });
   if (!order.length) return;
-  // 劑量率高低換成大小：這個畫面裡最低～最高（取對數）對應 0～1，圓點和 γ 符號越大＝劑量率越高，一眼看得出往哪邊變高
-  var lv = [];
-  order.forEach(function(u) { u.items.forEach(function(it) { var v = it.m._lay.v; if (it.kind === 'dose' && v > 0) lv.push(Math.log10(v)); }); });
-  var lmin = Math.min.apply(null, lv), lmax = Math.max.apply(null, lv);
-  var vt = function(v) { if (!(v > 0) || !lv.length) return null; return lmax - lmin < 1e-9 ? 0.5 : (Math.log10(v) - lmin) / (lmax - lmin); };
   order.forEach(function(u) {
-    u.t = null;
-    u.items.forEach(function(it) {
-      if (it.kind === 'dose') u.t = vt(it.m._lay.v);
-      if (sym && it.kind === 'dose') {   // γ 符號：直徑 20～32px（含白框）
-        var c = it.el.querySelector('.msr-sym'), d = u.t == null ? 21 : Math.round(16 + 12 * u.t);
-        if (c) { c.style.width = c.style.height = d + 'px'; c.style.fontSize = Math.round(8 + 0.3 * d) + 'px'; }
-      }
-      it.w = it.el.offsetWidth; it.h = it.el.offsetHeight;
-    });
-    u.dotR = sym ? (u.t == null ? 3.5 : 2.5 + 4.5 * u.t) : (u.t == null ? 5 : 3.5 + 6.5 * u.t);   // 量測點圓點半徑
+    u.items.forEach(function(it) { it.w = it.el.offsetWidth; it.h = it.el.offsetHeight; });
+    u.dotR = sym ? 3.5 : 5;   // 量測點圓點半徑（固定大小）
   });
+  // 只顯示圓點：每筆一個圓點固定在回報位置，不拉線；同一筆有劑量率也有污染值時只留劑量率的圓點（滑鼠移過去看數值）
+  if (_msrDot) {
+    order.forEach(function(u) {
+      var hasDose = u.items.some(function(it) { return it.kind === 'dose'; });
+      u.items.forEach(function(it) {
+        if (hasDose && it.kind !== 'dose') { it.el.style.display = 'none'; return; }
+        it.m.setLatLng(u.ll);
+        it.el.style.marginLeft = (-it.w / 2) + 'px'; it.el.style.marginTop = (-it.h / 2) + 'px';
+        it.m.setOpacity(1);
+      });
+    });
+    return;
+  }
   // 事發地圖釘（尖端在座標點，往上約 24px）
   var pins = [];
   _events.forEach(function(ev, i) {
@@ -1450,8 +1455,7 @@ function _msrLayout() {
       u.w = 0; u.h = -2; u.items.forEach(function(it) { u.w = Math.max(u.w, it.w); u.h += it.h + 2; });
       y = -u.h / 2; u.items.forEach(function(it) { it.ox = -u.w / 2 + it.w / 2; it.oy = y + it.h / 2; y += it.h + 2; });
     }
-    var ar = Math.max(6, u.dotR + 2);
-    u.anc = bx(u.p.x - ar, u.p.y - ar, u.p.x + ar, u.p.y + ar);   // 量測點圓點
+    u.anc = bx(u.p.x - 6, u.p.y - 6, u.p.x + 6, u.p.y + 6);   // 量測點圓點
     u.v = -Infinity; u.items.forEach(function(it) { if (!isNaN(it.m._lay.v)) u.v = Math.max(u.v, it.m._lay.v); });
   });
   order.slice().sort(function(a, b) { return a.v - b.v; }).forEach(function(u, i, arr) { u.vr = arr.length > 1 ? i / (arr.length - 1) : 1; });   // 劑量率排名（0 最低、1 最高）
@@ -1744,7 +1748,7 @@ function _msrLayout() {
     }
   });
   lines.forEach(function(l) { l.addTo(_msrLayLayer); });
-  dots.sort(function(a, b) { return a.getRadius() - b.getRadius(); }).forEach(function(d) { d.addTo(_msrLayLayer); });   // 大的（劑量率高）疊在上面
+  dots.forEach(function(d) { d.addTo(_msrLayLayer); });
 }
 function _msrSymHtml(sym, col, badge) {
   return '<div class="msr-sym" style="background:' + col + '">' + (badge || '') + sym + '</div>';
@@ -4089,6 +4093,7 @@ function _evShownById(id) {
 // 每個事件各自一份量測標記（原本是全域一份，只能顯示一個事件）
 var _msrStore = {}, _msrContamStore = {}, _contamDotStore = {}, _msrDotStore = {};
 function _bucketClear(store, id) {
+  if ((store === _msrStore || store === _msrContamStore) && typeof _msrLayoutSoon === 'function') _msrLayoutSoon();   // 圖層關掉時，指引線和圓點也要跟著清掉
   (store[id] || []).forEach(function(m) { try { m.remove(); } catch(e) {} });
   store[id] = [];
   return store[id];
@@ -4420,7 +4425,8 @@ function renderMsrMarkers(eventId) {
          _fmtDose(val).val + '</span>' +
          '<span style="font-size:10px;color:#6b7a92;font-family:ui-monospace,monospace">' + _fmtDose(val).unit + '</span>')
       : ('<span style="font-size:12px;color:#94a3b8;font-family:inherit">' + (msr.reporter||'回報') + '</span>');
-    var html = _msrSym
+    var html = _msrDot ? '<div style="width:13px;height:13px;background:' + col + ';border:2.5px solid white;border-radius:50%;box-shadow:0 1px 6px rgba(0,0,0,.5);box-sizing:content-box"></div>'   // 只顯示圓點
+      : _msrSym
       ? _msrSymHtml('γ', col, _msrNewBadge(msr))
       : '<div style="position:relative;background:white;border-left:4px solid ' + col + ';' +
         'border-radius:5px;padding:4px 10px 4px 8px;' +
@@ -4430,7 +4436,7 @@ function renderMsrMarkers(eventId) {
     var label = L.marker(ll, { icon: L.divIcon({ className: '', html: html, iconSize: null, iconAnchor: [0, 0] }), opacity: 0 }).addTo(gMap);
     label._lay = { ll: ll, rid: _symRid(msr), col: col, kind: 'dose', v: hasVal ? val : NaN, txt: hasVal ? _fmtDoseStr(msr.value) : (msr.reporter || '回報') };
     // 滑鼠移過去（手機點一下）：數值、回報人員、回報時間；符號、數值兩種模式都一樣，不另外跳出說明框
-    label.bindTooltip(_msrHoverHtml(msr, hasVal ? _fmtDoseStr(msr.value) : '（未填劑量率）'), { direction: 'top', offset: [0, _msrSym ? -11 : -14] });
+    label.bindTooltip(_msrHoverHtml(msr, hasVal ? _fmtDoseStr(msr.value) : '（未填劑量率）'), { direction: 'top', offset: [0, _msrDot ? -9 : _msrSym ? -11 : -14] });
     _msrMarkers.push(label);
   });
 }
@@ -4472,8 +4478,7 @@ function renderLayerPanel() {
       '<label class="layer-row"><input type="checkbox" id="lyr_'+i+'_sector" '+c('sector')+' onchange="onLayerChk('+i+',\'sector\',this.checked)"><span class="layer-dot" style="background:#8b5cf6;border:1.5px solid #8b5cf6"></span>5km十點偵測</label>' +
       '<label class="layer-row"><input type="checkbox" id="lyr_'+i+'_msr" '        +c('msr')       +' onchange="onMsrChk('+i+',this.checked)"><span class="layer-dot" style="background:#f59e0b;border:1.5px solid #f59e0b"></span>量測劑量率</label>' +
       '<label class="layer-row"><input type="checkbox" id="lyr_'+i+'_msr_contam" '   +c('msr_contam') +' onchange="onMsrContamChk('+i+',this.checked)"><span class="layer-dot" style="background:linear-gradient(135deg,#0ea5e9,#7c3aed);border:1.5px solid #7c3aed"></span>量測污染值</label>' +
-      '<div class="msr-mode-row" title="量測劑量率、污染值的標籤顯示方式">顯示<span class="msr-seg"><button data-sym="0" class="' + (_msrSym ? '' : 'on') + '" onclick="setMsrSym(false)">數值</button><button data-sym="1" class="' + (_msrSym ? 'on' : '') + '" onclick="setMsrSym(true)" title="圓圈裡顯示 γ（劑量率）、α／β（污染），底色依閾值">符號</button></span></div>' +
-      '<div class="msr-mode-row" style="font-size:12px;padding-top:0">圓點、γ 越大＝劑量率越高</div>' +
+      '<div class="msr-mode-row" title="量測劑量率、污染值的標籤顯示方式；再點一次已選的那一個，就只顯示圓點">顯示<span class="msr-seg"><button data-sym="0" class="' + (_msrMode === '0' ? 'on' : '') + '" onclick="clickMsrMode(\'0\')">數值</button><button data-sym="1" class="' + (_msrMode === '1' ? 'on' : '') + '" onclick="clickMsrMode(\'1\')" title="圓圈裡顯示 γ（劑量率）、α／β（污染），底色依閾值">符號</button></span></div>' +
       '<label class="layer-row"><input type="checkbox" id="lyr_pending" ' + (_pendingLayerOn ? 'checked' : '') + ' onchange="onGlobalChk(\'pending\',this.checked)"><span class="layer-dot" style="background:linear-gradient(135deg,#f97316,#7c3aed);border:1.5px solid #7c3aed"></span>待量測數值</label>' +
       '<label class="layer-row"><input type="checkbox" id="lyr_wind" ' + (_windLayerOn ? 'checked' : '') + ' onchange="onGlobalChk(\'wind\',this.checked)"><span class="layer-dot" style="background:linear-gradient(135deg,#38bdf8,#0ea5e9);border:1.5px solid #38bdf8"></span>風向</label>' +
       '<label class="layer-row"><input type="checkbox" id="lyr_wxstn" ' + (_wxLayerOn ? 'checked' : '') + ' onchange="onWxStnChk(this.checked)"><span class="layer-dot" style="background:#fff;border:1.5px solid #111;display:inline-flex;align-items:center;justify-content:center;overflow:hidden">' + _WX_SVG.replace('width="40" height="50"', 'width="12" height="15"') + '</span>氣象站</label>' +
@@ -4564,7 +4569,8 @@ function renderMsrContamLayer(idx) {
     var col    = _msrSym ? _contamColor(contam) : (isAlpha ? '#7c3aed' : '#0ea5e9');   // 符號模式：底色依污染閾值
     // 同一筆回報也有劑量率、且劑量率圖層開著：new 標記只留在劑量率上
     var hasDose = isLayerOn(idx, 'msr') && String(msr.value == null ? '' : msr.value).trim() !== '' && !isNaN(parseFloat(msr.value));
-    var html = _msrSym
+    var html = _msrDot ? '<div style="width:13px;height:13px;background:' + col + ';border:2.5px solid white;border-radius:50%;box-shadow:0 1px 6px rgba(0,0,0,.5);box-sizing:content-box"></div>'   // 只顯示圓點
+      : _msrSym
       ? _msrSymHtml(_contamParse(contam).type || '?', col, hasDose ? '' : _msrNewBadge(msr))
       : '<div style="position:relative;background:white;border-left:4px solid ' + col + ';' +
         'border-radius:5px;padding:4px 10px 4px 8px;' +
@@ -4575,7 +4581,7 @@ function renderMsrContamLayer(idx) {
         (hasDose ? '' : _msrNewBadge(msr)) + _esc(contam) + '</div>';
     var mk = L.marker(ll, { icon: L.divIcon({ className: '', html: html, iconSize: null, iconAnchor: [0, 0] }), opacity: 0 }).addTo(gMap);
     mk._lay = { ll: ll, rid: _symRid(msr), col: col, kind: 'contam', v: NaN, txt: contam };
-    mk.bindTooltip(_msrHoverHtml(msr, contam), { direction: 'top', offset: [0, _msrSym ? -11 : -14] });   // 數值、回報人員、回報時間
+    mk.bindTooltip(_msrHoverHtml(msr, contam), { direction: 'top', offset: [0, _msrDot ? -9 : _msrSym ? -11 : -14] });   // 數值、回報人員、回報時間
     _msrContamMarkers.push(mk);
   });
 }
