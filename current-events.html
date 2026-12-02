@@ -403,6 +403,7 @@ width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0;
   box-shadow: 0 1px 6px rgba(0,0,0,.35); color: #fff; display: flex; align-items: center; justify-content: center;
   font: italic 700 14px/1 'Times New Roman', 'Noto Serif', serif; box-sizing: content-box; }
 .msr-sym .msr-new { top: -12px; left: -16px; }
+.msr-anc { filter: drop-shadow(0 1px 3px rgba(0,0,0,.45)); }   /* 數值模式量測點圓點的陰影（同原本） */
 .msr-mode-row { display: flex; align-items: center; gap: 6px; padding: 2px 0 6px 24px; font-size: 13px; color: #6b7a92; white-space: nowrap; }
 .msr-seg { display: inline-flex; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; }
 .msr-seg button { border: none; background: #fff; color: #475569; font-size: 13px; padding: 2px 7px; cursor: pointer; font-family: inherit; white-space: nowrap; flex-shrink: 0; }
@@ -1412,7 +1413,7 @@ function _msrLayout() {
   if (!order.length) return;
   order.forEach(function(u) {
     u.items.forEach(function(it) { it.w = it.el.offsetWidth; it.h = it.el.offsetHeight; });
-    u.dotR = sym ? 3.5 : 5;   // 量測點圓點半徑（固定大小）
+    u.dotR = sym ? 3.5 : 5.25;   // 量測點圓點：數值模式和原本一樣外徑 13px（白框 2.5px），符號模式和原本一樣小圓點
   });
   // 只顯示圓點：每筆一個圓點固定在回報位置，不拉線；同一筆有劑量率也有污染值時只留劑量率的圓點（滑鼠移過去看數值）
   if (_msrDot) {
@@ -1734,7 +1735,7 @@ function _msrLayout() {
     var r = u.res;
     if (!r) {   // 排不下的：標籤先藏起來，只留量測點的圓點
       u.items.forEach(function(it) { it.el.style.display = 'none'; });
-      dots.push(L.circleMarker(u.ll, { radius: u.dotR, color: '#fff', weight: sym ? 1.5 : 2, fillColor: u.col, fillOpacity: 1, interactive: false }));
+      dots.push(L.circleMarker(u.ll, { radius: u.dotR, color: '#fff', weight: sym ? 1.5 : 2.5, fillColor: u.col, fillOpacity: 1, interactive: false, className: sym ? '' : 'msr-anc' }));
       return;
     }
     u.items.forEach(function(it) {
@@ -1744,7 +1745,7 @@ function _msrLayout() {
     });
     if (r.seg) {
       lines.push(L.polyline([u.ll, gMap.containerPointToLatLng(r.seg.b)], { color: u.col, weight: 2, opacity: 0.9, dashArray: '5 3', interactive: false }));
-      dots.push(L.circleMarker(u.ll, { radius: u.dotR, color: '#fff', weight: sym ? 1.5 : 2, fillColor: u.col, fillOpacity: 1, interactive: false }));
+      dots.push(L.circleMarker(u.ll, { radius: u.dotR, color: '#fff', weight: sym ? 1.5 : 2.5, fillColor: u.col, fillOpacity: 1, interactive: false, className: sym ? '' : 'msr-anc' }));
     }
   });
   lines.forEach(function(l) { l.addTo(_msrLayLayer); });
@@ -4425,7 +4426,7 @@ function renderMsrMarkers(eventId) {
          _fmtDose(val).val + '</span>' +
          '<span style="font-size:10px;color:#6b7a92;font-family:ui-monospace,monospace">' + _fmtDose(val).unit + '</span>')
       : ('<span style="font-size:12px;color:#94a3b8;font-family:inherit">' + (msr.reporter||'回報') + '</span>');
-    var html = _msrDot ? '<div style="width:13px;height:13px;background:' + col + ';border:2.5px solid white;border-radius:50%;box-shadow:0 1px 6px rgba(0,0,0,.5);box-sizing:content-box"></div>'   // 只顯示圓點
+    var html = _msrDot ? '<div style="width:13px;height:13px;background:' + col + ';border:2.5px solid white;border-radius:50%;box-shadow:0 1px 6px rgba(0,0,0,.5)"></div>'   // 只顯示圓點（和原本數值模式的圓點一樣，外徑 13px）
       : _msrSym
       ? _msrSymHtml('γ', col, _msrNewBadge(msr))
       : '<div style="position:relative;background:white;border-left:4px solid ' + col + ';' +
@@ -4569,7 +4570,7 @@ function renderMsrContamLayer(idx) {
     var col    = _msrSym ? _contamColor(contam) : (isAlpha ? '#7c3aed' : '#0ea5e9');   // 符號模式：底色依污染閾值
     // 同一筆回報也有劑量率、且劑量率圖層開著：new 標記只留在劑量率上
     var hasDose = isLayerOn(idx, 'msr') && String(msr.value == null ? '' : msr.value).trim() !== '' && !isNaN(parseFloat(msr.value));
-    var html = _msrDot ? '<div style="width:13px;height:13px;background:' + col + ';border:2.5px solid white;border-radius:50%;box-shadow:0 1px 6px rgba(0,0,0,.5);box-sizing:content-box"></div>'   // 只顯示圓點
+    var html = _msrDot ? '<div style="width:13px;height:13px;background:' + col + ';border:2.5px solid white;border-radius:50%;box-shadow:0 1px 6px rgba(0,0,0,.5)"></div>'   // 只顯示圓點（和原本數值模式的圓點一樣，外徑 13px）
       : _msrSym
       ? _msrSymHtml(_contamParse(contam).type || '?', col, hasDose ? '' : _msrNewBadge(msr))
       : '<div style="position:relative;background:white;border-left:4px solid ' + col + ';' +
