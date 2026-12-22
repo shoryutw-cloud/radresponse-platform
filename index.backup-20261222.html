@@ -1,0 +1,2742 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
+<title>輻災應變決策資訊平台(demo)</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>☢️</text></svg>">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="資訊網">
+<meta name="theme-color" content="#1e2a3a">
+<style>
+  /* ────── CSS 變數 ────── */
+  :root {
+    --header-h: 40px;
+    --accent: #1a56db;
+    --text: #1e2a3a;
+    --text-muted: #6b7a92;
+    --border: #e2e8f0;
+    --hover: #f1f5ff;
+    --surface: #ffffff;
+    --bg: #f0f2f5;
+    --shadow-sm: 0 1px 3px rgba(0,0,0,0.08);
+    --shadow-md: 0 4px 16px rgba(0,0,0,0.13);
+    --shadow-lg: 0 8px 32px rgba(0,0,0,0.18);
+    --radius: 6px;
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft JhengHei",
+            "PingFang TC", "Heiti TC", sans-serif;
+    --font-mono: ui-monospace, "Cascadia Mono", "Segoe UI Mono", monospace;
+    --ease: cubic-bezier(.4,0,.2,1);
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    margin: 0; padding: 0;
+    overflow: hidden;
+  }
+  body {
+    font-family: var(--font); background: var(--bg); color: var(--text);
+    font-size: 14px;
+    display: flex; flex-direction: column;
+  }
+
+  /* ────── TOP BAR：正常流（不用 fixed/sticky，不會被 iOS 捲走）────── */
+  .topbar {
+    height: var(--header-h); background: #1e2a3a;
+    display: flex; align-items: center; padding: 0 24px; gap: 0;
+    flex-shrink: 0; border-bottom: 1px solid #0f1820;
+    z-index: 400;
+  }
+  .topbar-logo {
+    display: flex; align-items: center; gap: 8px;
+    text-decoration: none; flex-shrink: 0;
+  }
+  .logo-icon { width: 26px; height: 26px; background: var(--accent); border-radius: 5px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; color: #fff; font-weight: 700; }
+  .logo-text { font-size: 25px; font-weight: 700; color: #e8f0fa; white-space: nowrap; }
+
+  /* ────── TOP NAV（桌機版，橫排）────── */
+  .top-nav {
+    display: flex; align-items: stretch; height: 100%;
+    margin-left: auto;
+  }
+  .tnav-item { position: relative; display: flex; align-items: stretch; }
+  .tnav-btn {
+    display: flex; align-items: center; gap: 5px;
+    padding: 0 16px; background: none; border: none;
+    color: #b8cce0; font-family: var(--font); font-size: 19px; font-weight: 500;
+    cursor: pointer; white-space: nowrap; transition: background .15s, color .15s;
+    border-bottom: 2px solid transparent;
+  }
+  .tnav-btn:hover, .tnav-item.open > .tnav-btn {
+    background: rgba(255,255,255,0.08); color: #e8f0fa;
+    border-bottom-color: #4a9cf5;
+  }
+  .tnav-arrow {
+    font-size: 9px; opacity: .6;
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 10px; height: 10px; line-height: 1;
+    transform-origin: center center;
+    transition: transform .25s cubic-bezier(.4,0,.2,1);
+  }
+  .tnav-item.open > .tnav-btn .tnav-arrow { transform: rotate(-90deg); }
+  /* 後台功能開啟中 */
+  .tnav-item.admin-on > .tnav-btn {
+    background: rgba(26,86,219,.25); color: #93c5fd;
+    border-bottom-color: #60a5fa;
+  }
+
+  /* ────── TOP NAV 下拉選單（桌機版）────── */
+  .top-drop {
+    display: none; position: fixed;
+    min-width: 0; background: #1e2a3a;
+    border: 1px solid #2d3f54; border-radius: var(--radius);
+    box-shadow: var(--shadow-md); z-index: 10000; padding: 4px 0;
+    max-height: calc(100vh - 40px); overflow-y: auto;
+  }
+  .top-drop.active { display: block; }
+  .top-drop-btn {
+    display: flex; align-items: center; width: 100%; padding: 9px 16px;
+    background: none; border: none; cursor: pointer; font-family: var(--font);
+    font-size: 15px; color: #b8cce0; text-align: left; gap: 6px; white-space: nowrap;
+    transition: background .12s, color .12s;
+  }
+  .top-drop-btn:hover { background: rgba(255,255,255,0.08); color: #e8f0fa; }
+  .top-drop-btn .drop-arrow { margin-left: auto; font-size: 10px; color: #4a6a8a; }
+
+  /* L3 sub-dropdown（事件管理）*/
+  .top-drop-l3 {
+    display: none; position: fixed;
+    min-width: 0; background: #1e2a3a;
+    border: 1px solid #2d3f54; border-radius: var(--radius);
+    box-shadow: var(--shadow-md); z-index: 10001; padding: 4px 0;
+    max-height: calc(100vh - 40px); overflow-y: auto;
+  }
+  .top-drop-l3.active { display: block; }
+  .top-drop-l3-btn {
+    display: block; width: 100%; padding: 9px 16px; background: none; border: none;
+    cursor: pointer; font-family: var(--font); font-size: 15px; color: #b8cce0;
+    text-align: left; white-space: nowrap; transition: background .12s, color .12s;
+  }
+  .top-drop-l3-btn:hover { background: rgba(255,255,255,0.08); color: #e8f0fa; }
+
+  /* ────── 登出按鈕（右側）────── */
+
+
+  /* ────── 手機版姓名標籤 ────── */
+  .topbar-name-mobile {
+    display: none; /* 桌機隱藏，手機 media query 才顯示 */
+    flex: 1;
+    text-align: center;
+    color: #e8f0fa;
+    font-size: 13px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 0 8px;
+  }
+
+  /* ────── 漢堡按鈕 ────── */
+  .hamburger-btn {
+    display: none; flex-direction: column; justify-content: center;
+    gap: 5px; padding: 8px; background: none; border: none;
+    cursor: pointer; margin-left: auto;
+  }
+  .hamburger-btn span {
+    display: block; width: 22px; height: 2px;
+    background: #b8cce0; border-radius: 2px;
+    transition: all .25s;
+  }
+  /* 側邊抽屜 */
+  .drawer-overlay {
+    display: none; position: fixed; inset: 0;
+    background: rgba(0,0,0,.45); z-index: 5000;
+  }
+  .drawer-overlay.open { display: block; }
+  .drawer {
+    position: fixed; top: 0; right: -280px; bottom: 0;
+    width: 260px; background: #1e2a3a;
+    z-index: 5001; transition: right .28s cubic-bezier(.4,0,.2,1);
+    display: flex; flex-direction: column; overflow-y: auto;
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+  .drawer.open { right: 0; }
+  .drawer-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 18px; border-bottom: 1px solid rgba(255,255,255,.1);
+  }
+  .drawer-title { color: #e8f0fa; font-weight: 700; font-size: 15px; }
+  .drawer-close {
+    background: none; border: none; color: #8da0b8; font-size: 20px;
+    cursor: pointer; padding: 4px 8px; border-radius: 4px;
+  }
+  .drawer-section {
+    padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,.07);
+  }
+  .drawer-section-title {
+    padding: 8px 18px 4px; font-size: 11px; font-weight: 600;
+    color: #4a6080; letter-spacing: .08em; text-transform: uppercase;
+  }
+  .drawer-item {
+    display: block; width: 100%; padding: 11px 18px;
+    background: none; border: none; text-align: left;
+    color: #b8cce0; font-family: var(--font); font-size: 14px;
+    cursor: pointer; transition: background .12s, color .12s;
+  }
+  .drawer-item:hover, .drawer-item:active {
+    background: rgba(255,255,255,.08); color: #e8f0fa;
+  }
+  .drawer-item.admin-item { color: #93c5fd; }
+  .drawer-logout {
+    margin: 12px 18px; padding: 10px; border-radius: 8px;
+    border: 1px solid rgba(220,38,38,.4); background: none;
+    color: #fca5a5; font-family: var(--font); font-size: 14px;
+    cursor: pointer; text-align: center; transition: all .15s;
+  }
+  .drawer-logout:hover { background: rgba(220,38,38,.15); }
+
+  /* ────── RWD ────── */
+  @media (max-width: 900px) {
+    .topbar { padding: 0 14px; }
+    .tnav-btn { padding: 0 12px; font-size: 13px; }
+    .logo-text { font-size: 18px; }
+  }
+  @media (max-width: 600px) {
+    /* 桌機版 nav 整個隱藏 */
+    .top-nav { display: none !important; }
+    /* 顯示漢堡 */
+    .hamburger-btn { display: flex; }
+    /* 手機版只顯示 logo 圖示，隱藏文字 */
+    .logo-text { display: none !important; }
+    .topbar { padding: 0 14px; overflow: visible; }
+    /* 手機版姓名顯示 */
+    .topbar-name-mobile { display: block; }
+  }
+
+  /* ────── LAYOUT ────── */
+  .layout { display: flex; flex: 1; min-height: 0; overflow: hidden; position: relative; }
+
+  /* ────── MAP ────── */
+  .map-area { flex: 1; position: relative; overflow: hidden; isolation: isolate; }
+  .leaflet-pane, .leaflet-tile, .leaflet-marker-icon, .leaflet-marker-shadow,
+  .leaflet-tile-container, .leaflet-map-pane, .leaflet-overlay-pane,
+  .leaflet-shadow-pane, .leaflet-marker-pane, .leaflet-tooltip-pane,
+  .leaflet-popup-pane, .leaflet-control { z-index: 1 !important; }
+  .leaflet-top, .leaflet-bottom { z-index: 2 !important; }
+  #map { width: 100%; height: 100%; background: #e8edf2; }
+  #map-fallback {
+    display: none; width: 100%; height: 100%;
+    align-items: center; justify-content: center;
+    flex-direction: column; gap: 12px; color: #6b7a92; font-size: 14px;
+  }
+  /* 儀表板卡片 */
+
+
+  /* ────── CONTENT PANEL ────── */
+  .content-panel { position: absolute; inset: 0; background: var(--bg); overflow-y: auto; display: none; z-index: 10; }
+  .content-panel.active { display: block; }
+  .panel-header {
+    position: sticky; top: 0; background: white; border-bottom: 1px solid var(--border);
+    padding: 13px 24px; display: flex; align-items: center; gap: 12px; z-index: 1; box-shadow: var(--shadow-sm);
+  }
+  .panel-title { font-size: 20px; font-weight: 700; color: var(--text); }
+  .panel-body { padding: 24px; max-width: 1100px; margin: 0 auto; }   /* 內容置中 */
+  .empty-state { text-align: center; padding: 80px 20px; color: var(--text-muted); }
+  .empty-state .icon { font-size: 48px; margin-bottom: 16px; }
+  .empty-state h3 { font-size: 16px; font-weight: 500; margin-bottom: 8px; color: var(--text); }
+  .empty-state p { font-size: 14px; line-height: 1.6; }
+  @media (max-width: 480px) {
+    .logo-text { font-size: 13px; }
+    .topbar { padding: 0 12px; }
+  }
+
+
+
+
+  /* ────── 登入遮罩 ────── */
+  #loginOverlay {
+    position: fixed; inset: 0; z-index: 99999;
+    background: #0f1820;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #loginOverlay.hide { display: none; }
+  .login-card {
+    background: #1e2a3a; border-radius: 16px;
+    padding: 36px 32px; width: 340px; max-width: 92vw;
+    box-shadow: 0 8px 40px rgba(0,0,0,.5);
+    display: flex; flex-direction: column; align-items: center; gap: 18px;
+  }
+  .login-logo { font-size: 48px; line-height: 1; }
+  .login-title { font-size: 20px; font-weight: 700; color: #e8f0fa; text-align: center; line-height: 1.4; }
+  .login-field {
+    width: 100%; padding: 11px 14px; border-radius: 8px;
+    border: 1px solid #2d3f55; background: #0f1820; color: #e8f0fa;
+    font-size: 16px; font-family: var(--font); outline: none;
+    transition: border-color .15s;
+  }
+  .login-field:focus { border-color: #1a56db; }
+  .login-btn {
+    width: 100%; padding: 12px; border-radius: 8px; border: none;
+    background: #1a56db; color: white; font-size: 16px; font-weight: 700;
+    font-family: var(--font); cursor: pointer; transition: background .15s;
+  }
+  .login-btn:hover { background: #1648b8; }
+  .login-btn:disabled { background: #2d3f55; cursor: default; }
+  .login-err {
+    color: #fca5a5; font-size: 14px; text-align: center;
+    min-height: 18px; display: none;
+  }
+  .login-err.show { display: block; }
+
+  /* ────── 未登入時隱藏的元素 ────── */
+  .auth-hidden { display: none !important; }
+
+  /* ────── 登入按鈕（topbar，未登入才顯示）────── */
+  #topbarLoginBtn {
+    margin-left: auto; flex-shrink: 0;
+    padding: 6px 16px; background: #1a56db;
+    border: none; border-radius: var(--radius);
+    color: white; font-family: var(--font); font-size: 13px;
+    font-weight: 600; cursor: pointer; transition: background .15s; white-space: nowrap;
+  }
+  #topbarLoginBtn:hover { background: #1648b8; }
+
+  /* ────── 導航 Banner（iframe 透過 postMessage 觸發）────── */
+  #navBannerBar {
+    display: none;
+    align-items: center; justify-content: center;
+    padding: 9px 20px;
+    font-size: 13px; font-weight: 600; color: white;
+    font-family: var(--font);
+    box-shadow: 0 2px 8px rgba(0,0,0,.15);
+    flex-shrink: 0;
+    z-index: 399;
+    /* 正常流，topbar 下方；不用 fixed 避免 iOS viewport 跳動 */
+  }
+  #navBannerBar.show { display: flex; }
+
+</style>
+</head>
+<body>
+
+
+<!-- ════════════════════════════════════════════════════════
+     頂部導覽列
+     - #menuToggle：☰ 按鈕，點擊呼叫 sidebar.classList.toggle('open')
+     - .topbar-logo：平台名稱 + 圖示
+     - .topbar-status：右側綠色「系統正常」狀態燈
+     ════════════════════════════════════════════════════════ -->
+<!-- TOP BAR -->
+<div class="topbar">
+  <!-- Logo（靠左）-->
+  <a href="https://shoryutw-cloud.github.io/radresponse-platform/" class="topbar-logo" title="回到首頁" onclick="return onLogoClick(event)">
+    <div class="logo-icon" style="background:none;padding:0;overflow:hidden;width:26px;height:26px;flex-shrink:0">
+      <img src="logo.png" style="width:26px;height:26px;object-fit:contain;display:block">
+    </div>
+    <span class="logo-text">輻災應變決策資訊平台(demo)</span>
+  </a>
+
+  <!-- 桌機橫向導覽列（靠右；未登入時隱藏）-->
+  <nav class="top-nav auth-hidden" id="topNav">
+    <!-- 姓名顯示（事件儀表板左邊）-->
+    <div class="tnav-item auth-hidden" id="tnav-user" style="margin-right:4px">
+      <button class="tnav-btn" style="
+        color:#e8f0fa;font-weight:600;font-size:17px;
+        border:1px solid rgba(255,255,255,0.18);border-radius:6px;
+        padding:0 14px;margin:2px 0;height:36px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+        <span id="topbarName">—</span> <span class="tnav-arrow">&#9664;</span>
+      </button>
+    </div>
+    <div class="tnav-item" id="tnav-history">
+      <button class="tnav-btn" onclick="openPanel('歷史事件查詢')">歷史事件查詢</button>
+    </div>
+    <!-- 後台功能：僅管理員登入後顯示 -->
+    <div class="tnav-item auth-hidden" id="tnav-admin">
+      <button class="tnav-btn">後台功能 <span class="tnav-arrow">&#9664;</span></button>
+    </div>
+  </nav>
+
+  <!-- 手機版姓名（登入後，手機才顯示）-->
+  <span id="topbarNameMobile" class="auth-hidden topbar-name-mobile"></span>
+
+  <!-- 登入按鈕（未登入才顯示）-->
+  <button id="topbarLoginBtn" onclick="openLoginModal()">&#x2192; 登入</button>
+
+  <!-- 手機漢堡按鈕 -->
+  <button class="hamburger-btn" id="hamburgerBtn" onclick="openDrawer()" aria-label="選單" style="position:relative">
+    <span></span><span></span><span></span>
+  </button>
+</div>
+
+<!-- 手機版側邊抽屜 -->
+<div class="drawer-overlay" id="drawerOverlay" onclick="closeDrawer()"></div>
+<div class="drawer" id="drawer">
+  <div class="drawer-header">
+    <span class="drawer-title">☢️ 輻災應變決策資訊平台(demo)</span>
+    <button class="drawer-close" onclick="closeDrawer()">✕</button>
+  </div>
+
+  <!-- 未登入：只顯示登入 -->
+  <div id="drawerLoginSection" class="drawer-section">
+    <button class="drawer-item" onclick="closeDrawer();openLoginModal()">→ 登入系統</button>
+  </div>
+
+  <!-- 登入後顯示（auth-hidden，登入後由 JS 移除）-->
+  <div id="drawerAuthContent" class="auth-hidden">
+    <div class="drawer-section">
+      <div class="drawer-section-title">事件儀表板</div>
+      <button class="drawer-item" onclick="showIframe('current-events.html');closeDrawer()">目前事件</button>
+      <button class="drawer-item" onclick="openPanel('歷史事件查詢');closeDrawer()">歷史事件查詢</button>
+    </div>
+
+    <div class="drawer-section">
+      <div class="drawer-section-title">設定</div>
+      <button class="drawer-item" onclick="showIframe('profile.html');closeDrawer()">個人資料維護</button>
+    </div>
+
+    <!-- 後台功能：僅管理員可見 -->
+    <div class="drawer-section auth-hidden" id="drawerAdminSection">
+      <div class="drawer-section-title">後台功能</div>
+<button class="drawer-item admin-item" id="drawerAdminBtn" onclick="drawerToggleAdmin()">開啟/關閉編輯地圖</button>
+      <button class="drawer-item" onclick="showIframe('create-event.html');closeDrawer()">建立事件</button>
+      <button class="drawer-item" onclick="closeDrawer();openEndEventModal()" style="color:#dc2626">結束事件</button>
+      <button class="drawer-item" onclick="showIframe('group.html');closeDrawer()">編組管理</button>
+      <button class="drawer-item" onclick="showIframe('instrument.html');closeDrawer()">儀器管理</button>
+      <button class="drawer-item" onclick="closeDrawer();openMsrLimitModal()">量測數值設定</button>
+      <button class="drawer-item" onclick="closeDrawer();openLiveWin()">現場直播</button>
+      <button class="drawer-item" onclick="openPanel('出勤通知簡訊紀錄');closeDrawer()">出勤通知簡訊紀錄</button>
+      <button class="drawer-item" onclick="openPanel('事件異動紀錄');closeDrawer()">事件異動紀錄</button>
+      <button class="drawer-item" onclick="openPanel('各帳號異動紀錄');closeDrawer()">各帳號異動紀錄</button>
+      <button class="drawer-item" onclick="openPanel('各帳號登入紀錄');closeDrawer()">各帳號登入紀錄</button>
+    </div>
+
+    <button class="drawer-logout" onclick="doLogout()">← 登出</button>
+  </div>
+</div>
+
+
+<!-- 導航 Banner（顯示在 topbar 正下方，由 iframe postMessage 控制）-->
+<div id="navBannerBar"></div>
+
+<!-- LAYOUT -->
+<div class="layout">
+  <main class="map-area" id="mapArea" style="position:relative">
+    <div id="iframeLayer" style="position:absolute;inset:0;z-index:2;display:block">
+      <iframe id="contentFrame" src="" style="width:100%;height:100%;border:none"></iframe>
+    </div>
+
+    <div class="content-panel" id="contentPanel">
+      <div class="panel-header">
+        <span class="panel-title" id="panelTitle">&#8212;</span>
+      </div>
+      <div class="panel-body" id="panelBody"></div>
+    </div>
+  </main>
+</div>
+
+<!-- 桌機版下拉選單（position:fixed，不被 layout 裁切）-->
+<div class="top-drop" id="drop-user">
+  <button class="top-drop-btn" onclick="showIframe('profile.html');closeAllMenus()">個人資料維護</button>
+  <button class="top-drop-btn" onclick="doLogout()" style="color:#f87171">登出</button>
+</div>
+<div class="top-drop" id="drop-admin">
+  <button class="top-drop-btn" id="btn-jishi">事件管理 <span class="drop-arrow">&#9664;</span></button>
+  <button class="top-drop-btn" onclick="showIframe('group.html');closeAllMenus()">編組管理</button>
+  <button class="top-drop-btn" onclick="showIframe('instrument.html');closeAllMenus()">儀器管理</button>
+  <button class="top-drop-btn" onclick="closeAllMenus();openMsrLimitModal()">量測數值設定</button>
+  <button class="top-drop-btn" onclick="closeAllMenus();openLiveWin()">現場直播</button>
+  <button class="top-drop-btn" onclick="openPanel('出勤通知簡訊紀錄');closeAllMenus()">出勤通知簡訊紀錄</button>
+  <button class="top-drop-btn" onclick="openPanel('事件異動紀錄');closeAllMenus()">事件異動紀錄</button>
+  <button class="top-drop-btn" onclick="openPanel('各帳號異動紀錄');closeAllMenus()">各帳號異動紀錄</button>
+  <button class="top-drop-btn" onclick="openPanel('各帳號登入紀錄');closeAllMenus()">各帳號登入紀錄</button>
+</div>
+<div class="top-drop-l3" id="drop-jishi">
+  <button class="top-drop-l3-btn" onclick="showIframe('create-event.html');closeAllMenus()">建立事件</button>
+  <button class="top-drop-l3-btn" onclick="closeAllMenus();openEndEventModal()" style="color:#f87171">結束事件</button>
+</div>
+
+<script>
+// 地址改成台灣習慣的寫法：由大到小、不加逗號，例如「臺灣新北市永和區保平路174巷8號」
+// 地圖服務（OpenStreetMap）回傳的是「8號, 保平路174巷, 保平里, 永和區, 溪洲, 新北市, 23446, 臺灣」這種由小到大、逗號分隔的寫法。
+// 只轉換這種格式（最後一段是國名）；使用者自己輸入的地址原樣保留。
+function twAddr(s) {
+  s = String(s == null ? '' : s).trim();
+  var parts = s.split(/\s*,\s*/).filter(Boolean);
+  if (parts.length < 2 || !/^(臺灣|台灣|中華民國|Taiwan)$/i.test(parts[parts.length - 1])) return s;
+  var country = parts.pop();
+  if (/^taiwan$/i.test(country) || country === '中華民國') country = '臺灣';
+  var place = '', out = [];
+  parts.forEach(function(p, i) {
+    var digits = /^\d+(之\d+)?$/.test(p);
+    if (digits && i === parts.length - 1 && i > 0) return;          // 郵遞區號（緊接在國名前）
+    if (/省$/.test(p)) return;                                      // 臺灣省
+    if (digits) p = p + '號';                                       // 門牌只有數字
+    var isAdmin = /(市|縣|區|鄉|鎮)$/.test(p);
+    var isRoad = /(路|街|大道|段|巷|弄|號|樓|之\d+|道)$/.test(p) || /(路|街|巷|弄)/.test(p) && /\d/.test(p);
+    if (isAdmin || isRoad) { out.push(p); return; }
+    if (i === 0) place = p;                                         // 地標名稱（例如 臺北車站）
+    // 其他（里、村、社區名稱）不放進地址
+  });
+  var addr = country + out.reverse().join('');
+  return place ? addr + '（' + place + '）' : addr;
+}
+
+
+// ════════════════════════════════════════════════════════════
+// JavaScript 區塊
+// ════════════════════════════════════════════════════════════
+
+// ── 全域變數 ──
+var SHEETS_URL = 'https://script.google.com/macros/s/AKfycbyO8TvvFgbHJF-l2WJa0hzoHnY8pT64LLgv1vaBVe0OqnSIbyhduQEfjMlyS6eXCzhW/exec';
+var _jsonpCounter = 0;
+
+function _jsonpGet(url, cb) {
+  var name = '_cb' + (_jsonpCounter++);
+  window[name] = function(data) { delete window[name]; document.head.removeChild(s); cb(data); };
+  var s = document.createElement('script');
+  s.src = url + (url.indexOf('?') > -1 ? '&' : '?') + 'callback=' + name;
+  s.onerror = function() { delete window[name]; document.head.removeChild(s); cb(null); };
+  document.head.appendChild(s);
+}
+
+// ── 各功能面板的說明文字 ──
+// 格式：'功能名稱': ['標題', '說明文字']
+// openPanel(title) 會讀取這裡的資料顯示在 .content-panel 裡
+var PANELS = {
+  '歷史事件查詢':     ['歷史事件查詢','尚無歷史事件紀錄。'],
+  '出勤通知簡訊紀錄': ['出勤通知簡訊紀錄','查詢發送的出勤通知簡訊紀錄。'],
+  '事件異動紀錄':     ['事件異動紀錄','查詢事件建立及修改的歷史紀錄。'],
+  '各帳號異動紀錄':   ['各帳號異動紀錄','查詢帳號資料變更紀錄。'],
+  '各帳號登入紀錄':   ['各帳號登入紀錄','查詢各帳號的登入時間及 IP 紀錄。'],
+};
+
+// ── 開啟功能說明面板 ──
+// 點選沒有子選單的項目時呼叫（個人資料維護、使用說明等）
+// 會在地圖上方顯示 .content-panel，並關閉側欄和所有選單
+// -- 切換右欄顯示 iframe 功能頁面 --
+// src = 要載入的 HTML 檔名（例如 group.html）
+// 同時更新網址 hash，讓 F5 重整後可以恢復同一頁面
+function showIframe(src) {
+  reportFabsOff();   // 換頁：回報按鈕關掉
+  var cp = document.querySelector('.content-panel');
+  if (cp) cp.style.visibility = 'hidden';
+  var layer = document.getElementById('iframeLayer');
+  var frame = document.getElementById('contentFrame');
+  layer.style.display = 'block';
+
+  // 解析 src 中的 idx 參數，存到全域變數，等 iframe ready 後送出
+  var idxMatch = src.match(/[?&]idx=([0-9]+)/);
+  _pendingIframeIdx = idxMatch ? parseInt(idxMatch[1], 10) : null;
+
+  var _cp = document.getElementById('contentPanel');
+  if (_cp) _cp.classList.remove('active');
+  // 去掉 query string，只保留純檔名
+  var cleanSrc = src.split('?')[0];
+  // 加時間戳確保每次重新載入
+  frame.src = cleanSrc + '?_t=' + Date.now();
+  _verCheckStart(cleanSrc);   // 檢查載入的頁面是不是最新版
+
+  // hash 只取檔名
+  var hashBase = cleanSrc.replace('.html', '');
+  window.location.hash = hashBase;
+  closeAllMenus();
+}
+
+// ── 版本防呆：地圖頁載入後會回報自己的版本；沒回報（舊檔案）或版本太舊，就在畫面上方提示 ──
+// 地圖頁新增「首頁一定要搭配」的功能時，才需要把這裡的數字調高
+var NEED_BUILD = { 'current-events.html': 2 };
+var _pageBuild = {}, _verTimer = null;
+function _verCheckStart(file) {
+  if (!NEED_BUILD[file]) return;
+  _pageBuild[file] = 0;
+  if (_verTimer) clearTimeout(_verTimer);
+  var b = document.getElementById('verBanner'); if (b) b.style.display = 'none';
+  _verTimer = setTimeout(function() {
+    if ((_pageBuild[file] || 0) < NEED_BUILD[file]) _verBanner(file);
+  }, 8000);
+}
+function _verBanner(file) {
+  var b = document.getElementById('verBanner');
+  if (!b) {
+    b = document.createElement('div');
+    b.id = 'verBanner';
+    b.style.cssText = 'position:fixed;top:56px;left:50%;transform:translateX(-50%);z-index:99998;max-width:min(640px,calc(100vw - 16px));background:#b91c1c;color:#fff;border-radius:10px;padding:10px 14px;font-size:14px;line-height:1.6;box-shadow:0 6px 24px rgba(0,0,0,.35);display:flex;gap:10px;align-items:flex-start';
+    document.body.appendChild(b);
+  }
+  b.innerHTML = '<div>⚠️ 地圖頁檔案（' + file + '）不是最新版本，部分功能會缺少或異常。<br>請確認 GitHub 上的 ' + file + ' 已更新成最新版，再按 Ctrl+F5 強制重新整理。</div>' +
+                '<button onclick="this.parentNode.style.display=\'none\'" style="border:none;background:none;color:#fff;font-size:18px;cursor:pointer;line-height:1">✕</button>';
+  b.style.display = 'flex';
+}
+
+// ── GAS 版本防呆：後端版本低於網頁需要的版本時，畫面上方提示 ──
+var NEED_GAS = 39;
+function _gasVerCheck() {
+  _jsonpGet(SHEETS_URL + '?action=getVersion', function(d) {
+    if (!d) return;   // 連不上（例如離線）就不提示，避免誤報
+    var v = parseInt(d.version, 10);
+    if (!isNaN(v) && v >= NEED_GAS) return;
+    var b = document.getElementById('gasVerBanner');
+    if (!b) {
+      b = document.createElement('div');
+      b.id = 'gasVerBanner';
+      b.style.cssText = 'position:fixed;top:56px;left:50%;transform:translateX(-50%);z-index:99998;max-width:min(640px,calc(100vw - 16px));background:#b91c1c;color:#fff;border-radius:10px;padding:10px 14px;font-size:14px;line-height:1.6;box-shadow:0 6px 24px rgba(0,0,0,.35);display:flex;gap:10px;align-items:flex-start';
+      document.body.appendChild(b);
+    }
+    b.innerHTML = '<div>⚠️ 後端程式（GAS）不是最新版本' + (isNaN(v) ? '' : '（目前 v' + v + '）') + '，需要 v' + NEED_GAS + ' 以上，部分功能會缺少或異常。<br>請把最新的 GAS 貼上並重新部署。</div>' +
+                  '<button onclick="this.parentNode.style.display=\'none\'" style="border:none;background:none;color:#fff;font-size:18px;cursor:pointer;line-height:1">✕</button>';
+    b.style.display = 'flex';
+  });
+}
+setTimeout(_gasVerCheck, 3000);
+
+// ── 全域：等待 iframe 回報 ready 的 pending idx ──
+var _pendingIframeIdx = null;
+
+// ── 監聽 iframe 傳來的 ready 和 navigate 訊息 ──
+window.addEventListener('message', function(e) {
+  var frame = document.getElementById('contentFrame');
+  if (e.data && e.data.type === 'pageBuild') { _pageBuild[e.data.page] = e.data.build; return; }
+  if (!frame) return;
+
+  // iframe 說「我準備好了，請給我 idx」
+  if (e.data && e.data.type === 'iframeReady') {
+    if (_pendingIframeIdx !== null) {
+      try {
+        frame.contentWindow.postMessage({ type: 'setIdx', idx: _pendingIframeIdx }, '*');
+      } catch(err) {}
+      _pendingIframeIdx = null;
+    }
+    // 傳送登入者資訊給 iframe（供回報劑量自動預選人員）
+    try {
+      var _lsAuth = localStorage.getItem('radAuth');
+      if (_lsAuth) {
+        var _lsUser = JSON.parse(_lsAuth);
+        frame.contentWindow.postMessage({
+          type: 'setLoginUser',
+          name: _lsUser.name || '',
+          team: _lsUser.team || '',
+          title: _lsUser.title || '',
+          isAdmin: !!_lsUser.isAdmin,
+        }, '*');
+      }
+    } catch(e2) {}
+    // 若編輯地圖模式開啟中，通知新載入的 iframe
+    if (_mapEditOn) sendMapEditMsg();
+    _sendRailBadge();
+    // 若有等待中的導航點位 Modal
+    if (_pendingNavModal) { _pendingNavModal = false; setTimeout(openNavSelectModal, 300); }
+    // 若回報 FAB 開啟中，補回浮動按鈕
+    if (_reportFabsVisible) { setTimeout(function(){ sendReportFabMsg(true); }, 300); }
+    if (_pendingMyTask) {
+      _pendingMyTask = false;
+      var fKey = _getMyTaskFilterKey();
+      var fGrp = _getMyGroup(); var fTm = _getMyTeam();
+      var fLbl = fGrp === '技術組' ? (fTm ? fGrp+'-'+fTm : fGrp) : fGrp;
+      setTimeout(function() {
+        try { frame.contentWindow.postMessage({ type: 'openMyTask', team: fKey, label: fLbl }, '*'); } catch(e) {}
+      }, 400);
+    }
+  }
+
+  // iframe FAB 的「回報任務」按鈕 → 開啟隊別任務 Modal
+  if (e.data && e.data.type === 'openMyTaskFromFab') {
+    openMyTaskModal(undefined, true);
+    return;
+  }
+
+
+  // ── current-events 回傳點位清單，填入選擇格子 ──
+  // iframe 通知有新量測點，重新取最新導航點位
+  if (e.data && e.data.type === 'requestNavPointsRefresh') {
+    try {
+      var frame2 = document.getElementById('contentFrame');
+      if (frame2) frame2.contentWindow.postMessage({ type: 'getNavPoints' }, '*');
+    } catch(e2) {}
+    return;
+  }
+  if (e.data && e.data.type === 'navPoints') {
+    _navPointsCache = e.data.points || [];
+    _navApplyRdd(e.data.rdd !== false);   // 非輻射彈事件：不顯示 1km 橫切面、附近場域、5km 十點偵測
+    _navSelectedLabel = null;
+    var grid = document.getElementById('navPointGrid');
+    if (!grid) return;
+    if (!_navPointsCache.length) {
+      grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;color:#dc2626;font-size:13px;padding:8px">目前事件無風向資料，無法計算點位</div>';
+      return;
+    }
+    grid.innerHTML = _navPointsCache.map(function(p) {
+      return '<button onclick="selectNavPoint(\'' + p.label + '\')" id="navpt_' + p.label + '" style="' +
+        'padding:8px 4px;border:2px solid #e2e8f0;border-radius:8px;background:white;' +
+        'font-family:inherit;font-size:13px;font-weight:600;color:#1e2a3a;cursor:pointer;' +
+        'transition:all .15s;text-align:center;line-height:1.3">' +
+        '<div style="font-size:16px;font-weight:800;color:#8b5cf6">' + p.label + '</div>' +
+        '<div style="font-size:10px;color:#94a3b8;margin-top:2px">' + p.shortTip + '</div>' +
+        '</button>';
+    }).join('');
+    return;
+  }
+
+  // ── 導航 Banner（來自 current-events.html 的 postMessage）──
+  if (e.data && e.data.type === 'navBanner') {
+    var bar = document.getElementById('navBannerBar');
+    if (!bar) return;
+    if (!e.data.content) {
+      // 隱藏 banner
+      bar.classList.remove('show');
+      bar.innerHTML = '';
+    } else {
+      // 顯示 banner（content 可含 HTML，例如「結束導航」按鈕）
+      bar.style.background = e.data.bg || '#7c3aed';
+      bar.innerHTML = e.data.content;
+      bar.classList.add('show');
+    }
+  }
+});
+
+// ── 導航點位選擇 ──
+
+// ── 手機版抽屜選單 ──
+function openDrawer() {
+  document.getElementById('drawer').classList.add('open');
+  document.getElementById('drawerOverlay').classList.add('open');
+  document.body.style.overflow = 'hidden';
+}
+function closeDrawer() {
+  document.getElementById('drawer').classList.remove('open');
+  document.getElementById('drawerOverlay').classList.remove('open');
+  document.body.style.overflow = '';
+}
+function drawerToggleAdmin() {
+  toggleMapEdit();
+  var btn = document.getElementById('drawerAdminBtn');
+  if (btn) btn.textContent = _mapEditOn ? '編輯地圖（開啟中）' : '開啟/關閉編輯地圖';
+  closeDrawer();
+}
+
+// -- 切換回儀表板首頁 --
+function showMap() {
+  // dashboard 已移除，直接跳目前事件
+  showIframe('current-events.html');
+}
+
+function openPanel(title) {
+  reportFabsOff();
+  var d = PANELS[title] || [title, '此功能尚未開放。'];
+  document.getElementById('panelTitle').textContent = d[0];
+  document.getElementById('panelBody').innerHTML =
+    '<div class="empty-state"><div class="icon">&#x1F4CB;</div><h3>'+d[0]+'</h3><p>'+d[1]+'</p></div>';
+  document.getElementById('contentPanel').classList.add('active');
+  document.getElementById('contentPanel').style.visibility = 'visible';
+  closeAllMenus();
+  _panelLoad(title);
+}
+
+
+// positionMenu/closeAllMenus: 定義在 DOMContentLoaded 後方
+
+// ════════════════════════════════════════════════════════════
+// DOMContentLoaded：頁面 HTML 載入完成後執行
+// ════════════════════════════════════════════════════════════
+document.addEventListener('DOMContentLoaded', function() {
+
+  // ── ① 先檢查 localStorage 的登入狀態（12小時無活動才過期）──
+  var TWELVE_HR = 12 * 60 * 60 * 1000;
+  var _authUser = null;
+  try {
+    var _stored = localStorage.getItem('radAuth');
+    if (_stored) {
+      var _parsed = JSON.parse(_stored);
+      // 有 lastActivity 且未超過 12 小時
+      if (_parsed.lastActivity && (Date.now() - _parsed.lastActivity) < TWELVE_HR) {
+        _authUser = _parsed;
+        // 更新活動時間
+        _parsed.lastActivity = Date.now();
+        localStorage.setItem('radAuth', JSON.stringify(_parsed));
+      } else {
+        localStorage.removeItem('radAuth'); // 已過期，清掉
+      }
+    }
+  } catch(e) {}
+
+  // ── 活動偵測：每次使用者操作都更新 lastActivity ──
+  ['click','keydown','touchstart'].forEach(function(evt) {
+    document.addEventListener(evt, function() {
+      try {
+        var s = localStorage.getItem('radAuth');
+        if (s) {
+          var u = JSON.parse(s);
+          u.lastActivity = Date.now();
+          localStorage.setItem('radAuth', JSON.stringify(u));
+        }
+      } catch(e2) {}
+    }, { passive: true });
+  });
+
+  if (_authUser) {
+    // 已登入：套用 UI 後繼續正常初始化
+    _applyAuthUI(_authUser);
+    // 若沒有 hash，直接進入目前事件
+    if (!window.location.hash || window.location.hash === '#') {
+      showIframe('current-events.html');
+    }
+  } else {
+    // 未登入：清除 hash（防止直接跳頁）、顯示登入遮罩
+    if (window.location.hash) history.replaceState('', document.title, window.location.pathname);
+  }
+
+
+  // ── Hash 路由（只有登入後才執行）──
+  function restoreFromHash() {
+    if (!_authUser) return; // 未登入不允許 hash 路由
+    var hash = window.location.hash.replace('#', '');
+    if (hash && hash !== '') showIframe(hash + '.html');
+  }
+  restoreFromHash();
+  window.addEventListener('popstate', function() {
+    if (!_authUser) { history.replaceState('', document.title, window.location.pathname); return; }
+    var hash = window.location.hash.replace('#', '');
+    if (hash && hash !== '') showIframe(hash + '.html'); else showIframe('current-events.html');
+  });
+
+  // ════════════════════════════════════════════
+  // 桌機版：Top-nav 點擊 toggle 下拉選單
+  // ════════════════════════════════════════════
+
+  // tnav-item id → 對應 drop id
+  var NAV_MAP = {
+    'tnav-admin':     'drop-admin',
+    'tnav-user':      'drop-user'
+  };
+
+  // ── 定位下拉選單於 trigger 正下方 ──
+  function positionDrop(drop, trigger) {
+    drop.style.left = '-9999px'; drop.style.top = '-9999px';
+    drop.style.display = 'block';
+    var dw = drop.offsetWidth, dh = drop.offsetHeight;
+    drop.style.display = '';
+    var r  = trigger.getBoundingClientRect();
+    var vw = window.innerWidth, vh = window.innerHeight;
+    var left = r.left;
+    if (left + dw > vw - 8) left = r.right - dw;
+    if (left < 4) left = 4;
+    var top = r.bottom + 1;
+    if (top + dh > vh - 8) top = r.top - dh - 1;
+    if (top < 4) top = 4;
+    drop.style.left = left + 'px';
+    drop.style.top  = top  + 'px';
+  }
+
+  // ── 定位 L3（側邊展開）──
+  function positionL3(l3, parentDrop, triggerBtn) {
+    l3.style.left = '-9999px'; l3.style.top = '-9999px';
+    l3.style.display = 'block';
+    var lw = l3.offsetWidth, lh = l3.offsetHeight;
+    l3.style.display = '';
+    var pr = parentDrop.getBoundingClientRect();
+    var tr = triggerBtn.getBoundingClientRect();
+    var vw = window.innerWidth, vh = window.innerHeight;
+    var left = pr.right + 2;
+    if (left + lw > vw - 8) left = pr.left - lw - 2;
+    if (left < 4) left = 4;
+    var top = tr.top;
+    if (top + lh > vh - 8) top = vh - lh - 8;
+    if (top < 4) top = 4;
+    l3.style.left = left + 'px';
+    l3.style.top  = top  + 'px';
+  }
+
+  // ── 關閉所有下拉（除了指定的）──
+  function closeDrops(except) {
+    document.querySelectorAll('.top-drop').forEach(function(d) {
+      if (d !== except) d.classList.remove('active');
+    });
+    var l3 = document.getElementById('drop-jishi');
+    if (except !== l3) l3.classList.remove('active');
+    // 同步 tnav-item open 狀態和三角形
+    Object.keys(NAV_MAP).forEach(function(navId) {
+      var item = document.getElementById(navId);
+      var drop = document.getElementById(NAV_MAP[navId]);
+      if (item && drop && drop !== except) {
+        item.classList.remove('open');
+      }
+    });
+  }
+
+  var btnJishi  = document.getElementById('btn-jishi');
+  var dropJishi = document.getElementById('drop-jishi');
+  var dropAdmin = document.getElementById('drop-admin');
+
+  function closeL3() { if (dropJishi) dropJishi.classList.remove('active'); }
+
+  // ── 每個 tnav-item 綁定 click toggle ──
+  var leaveTimer = null;
+
+  function isInMenuSystem() {
+    var els = document.querySelectorAll('.tnav-item, .top-drop, .top-drop-l3');
+    return Array.from(els).some(function(el) { return el.matches(':hover'); });
+  }
+
+  Object.keys(NAV_MAP).forEach(function(navId) {
+    var navItem = document.getElementById(navId);
+    var drop    = document.getElementById(NAV_MAP[navId]);
+    if (!navItem || !drop) return;
+
+    // ── 後台功能：改為 hover 彈出（同其他選單），不再 click-toggle mapEditMode ──
+    if (navId === 'tnav-admin') {
+      navItem.addEventListener('mouseenter', function() {
+        clearTimeout(leaveTimer);
+        closeDrops(drop);
+        drop.classList.add('active');
+        positionDrop(drop, navItem);
+        navItem.classList.add('open');
+      });
+      navItem.addEventListener('mouseleave', function() {
+        leaveTimer = setTimeout(function() {
+          if (!isInMenuSystem()) {
+            drop.classList.remove('active');
+            navItem.classList.remove('open');
+            closeL3();
+          }
+        }, 80);
+      });
+      drop.addEventListener('mouseenter', function() { clearTimeout(leaveTimer); });
+      drop.addEventListener('mouseleave', function() {
+        leaveTimer = setTimeout(function() {
+          drop.classList.remove('active');
+          navItem.classList.remove('open');
+          closeL3();
+        }, 80);
+      });
+      return;
+    }
+
+    // ── 事件儀表板、設定、回報：hover 彈出 ──
+    navItem.addEventListener('mouseenter', function() {
+      clearTimeout(leaveTimer);
+      closeDrops(drop);
+      drop.classList.add('active');
+      positionDrop(drop, navItem);
+      navItem.classList.add('open');
+    });
+    navItem.addEventListener('mouseleave', function() {
+      leaveTimer = setTimeout(function() {
+        if (!isInMenuSystem()) {
+          drop.classList.remove('active');
+          navItem.classList.remove('open');
+          closeL3();
+        }
+      }, 80);
+    });
+    drop.addEventListener('mouseenter', function() { clearTimeout(leaveTimer); });
+    drop.addEventListener('mouseleave', function() {
+      leaveTimer = setTimeout(function() {
+        drop.classList.remove('active');
+        navItem.classList.remove('open');
+        closeL3();
+      }, 80);
+    });
+  });
+
+  // ── tnav-user：手機版 click toggle（hover 仍適用桌機）──
+  var userNav = document.getElementById('tnav-user');
+  var userDrop = document.getElementById('drop-user');
+  if (userNav && userDrop) {
+    userNav.querySelector('.tnav-btn').addEventListener('click', function(e) {
+      e.stopPropagation();
+      var isOpen = userDrop.classList.contains('active');
+      closeAllMenus();
+      if (!isOpen) {
+        userDrop.classList.add('active');
+        positionDrop(userDrop, userNav);
+        userNav.classList.add('open');
+      }
+    });
+  }
+
+  // ── L3：事件管理 hover（在 drop-admin 內）──
+  if (btnJishi && dropJishi && dropAdmin) {
+    btnJishi.addEventListener('mouseenter', function() {
+      clearTimeout(leaveTimer);
+      dropJishi.classList.add('active');
+      positionL3(dropJishi, dropAdmin, btnJishi);
+    });
+    btnJishi.addEventListener('mouseleave', function() {
+      leaveTimer = setTimeout(function() {
+        if (!dropJishi.matches(':hover')) dropJishi.classList.remove('active');
+      }, 80);
+    });
+    dropJishi.addEventListener('mouseenter', function() { clearTimeout(leaveTimer); });
+    dropJishi.addEventListener('mouseleave', function() {
+      leaveTimer = setTimeout(function() {
+        if (!btnJishi.matches(':hover')) dropJishi.classList.remove('active');
+        if (dropAdmin && !dropAdmin.matches(':hover')) dropAdmin.classList.remove('active');
+      }, 80);
+    });
+    // drop-admin 其他選項 hover 時關閉 L3
+    dropAdmin.querySelectorAll('.top-drop-btn').forEach(function(btn) {
+      if (btn === btnJishi) return;
+      btn.addEventListener('mouseenter', function() { clearTimeout(leaveTimer); closeL3(); });
+    });
+  }
+
+  // ── 點選選單外關閉 ──
+  document.addEventListener('click', function(e) {
+    if (!e.target.closest('.top-drop,.top-drop-l3,.tnav-item')) {
+      closeAllMenus();
+    }
+  });
+
+  // mousemove 自動關閉已移除（改為點擊模式）
+
+  // ════════════════════════════════════════════
+  // 手機版選單
+  // ════════════════════════════════════════════
+
+});
+
+
+
+// ── closeAllMenus（全站共用：關閉桌機下拉 + 手機選單）──
+function closeAllMenus() {
+  // 清除 tnav-item 的 open / admin-on 狀態
+  document.querySelectorAll('.tnav-item').forEach(function(el) {
+    el.classList.remove('open');
+  });
+  document.querySelectorAll('.top-drop, .top-drop-l3').forEach(function(m) {
+    m.classList.remove('active');
+  });
+}
+
+
+// ════════════════════════════════════════════
+// 導航模式詢問
+// ════════════════════════════════════════════
+
+
+// ── 我要回報：toggle 持續浮動按鈕 ──
+var _reportFabsVisible = false;
+
+function toggleReportFabs() {
+  _reportFabsVisible = !_reportFabsVisible;
+  var frame = document.getElementById('contentFrame');
+  var isOnMap = frame && frame.src && frame.src.indexOf('current-events') !== -1;
+
+  if (_reportFabsVisible) {
+    if (!isOnMap) {
+      showIframe('current-events.html');   // 換頁會把回報按鈕關掉，所以載入後再打開
+      _reportFabsVisible = true;
+    } else {
+      sendReportFabMsg(true);
+    }
+  } else {
+    if (isOnMap) sendReportFabMsg(false);
+  }
+}
+
+// 回報按鈕（回報劑量／回報任務）自動關閉：換頁、開其他功能（查詢、任務、後台設定…）時呼叫，
+// 回到地圖時按鈕不再出現，左欄「回報」圖示也恢復沒按的樣子
+function reportFabsOff() {
+  if (!_reportFabsVisible) return;
+  _reportFabsVisible = false;
+  sendReportFabMsg(false);
+}
+
+function sendReportFabMsg(show) {
+  var frame = document.getElementById('contentFrame');
+  if (frame && frame.contentWindow) {
+    frame.contentWindow.postMessage({ type: show ? 'showReportBtns' : 'hideReportBtns' }, '*');
+  }
+}
+
+
+// ── 導航點位選擇 Modal（兩步驟流程）──
+var _navSelectedLabel = null;
+var _navPointsCache   = null;
+var _pendingNavModal  = false;
+var _navSelCategory   = null;  // 已選類型
+
+// 步驟1：開啟類型選擇
+function openNavSelectModal() {
+  var frame = document.getElementById('contentFrame');
+  var isOnMap = frame && frame.src && frame.src.indexOf('current-events') !== -1;
+  if (!isOnMap) {
+    _pendingNavModal = true;
+    showIframe('current-events.html');
+    return;
+  }
+  _navSelectedLabel = null;
+  _navPointsCache   = null;
+  _navSelCategory   = null;
+  // 先向 iframe 請求點位（在背景準備，讓使用者選類型時快一點）
+  if (frame && frame.contentWindow) {
+    frame.contentWindow.postMessage({ type: 'getNavPoints' }, '*');
+  }
+  _navApplyRdd(false);   // 先藏起只屬於輻射彈事件的類型，收到地圖頁回覆後再依事件類型顯示
+  // 顯示類型選擇頁
+  document.getElementById('navTypeStep').style.display  = 'flex';
+  document.getElementById('navPointStep').style.display = 'none';
+  document.getElementById('navSelectModal').style.display = 'flex';
+}
+
+// 1km 橫切面、附近場域、5km 十點偵測只有輻射彈事件才有
+function _navApplyRdd(rdd) {
+  ['cross', 'area', 'sector'].forEach(function(c) {
+    var b = document.querySelector('#navTypeStep button[onclick="navChooseCategory(\'' + c + '\')"]');
+    if (b) b.style.display = rdd ? '' : 'none';
+  });
+}
+
+function closeNavSelectModal() {
+  document.getElementById('navSelectModal').style.display = 'none';
+  _navSelectedLabel = null;
+  _navSelCategory   = null;
+}
+
+// 步驟2：選了類型後顯示該類型的點位
+function navChooseCategory(cat) {
+  _navSelCategory = cat;
+  _navSelectedLabel = null;
+  document.getElementById('navTypeStep').style.display  = 'none';
+  document.getElementById('navPointStep').style.display = 'flex';
+
+  // 標題
+  var titles = {
+    manual:      '🔴 人工設定量測點',
+    cross:       '🔵 1km橫切面量測點',
+    area:        '🟢 附近場域量測點',
+    sector:      '🟣 5km十點偵測量測點'
+  };
+  document.getElementById('navPointStepTitle').textContent = titles[cat] || '量測點';
+  document.getElementById('navStartBtn').style.background = '#d1d5db'; // 未選時灰色
+
+  _navRenderPoints();
+}
+
+// 返回類型選擇
+function navBackToType() {
+  _navSelCategory   = null;
+  _navSelectedLabel = null;
+  document.getElementById('navTypeStep').style.display  = 'flex';
+  document.getElementById('navPointStep').style.display = 'none';
+}
+
+// 渲染點位格子
+function _navRenderPoints() {
+  var grid = document.getElementById('navPointGrid');
+  if (!_navPointsCache) {
+    grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;color:#94a3b8;font-size:13px;padding:16px">計算點位中…</div>';
+    return;
+  }
+  var filtered = _navPointsCache.filter(function(p){ return p.category === _navSelCategory; });
+  if (!filtered.length) {
+    var emptyMsg = {
+      manual:      '目前尚無人工設定的量測點',
+      cross:       '請先設定風向以產生橫切面量測點',
+      area:        '附近場域量測點尚未設定',
+      sector:      '請先設定風向以產生十點偵測量測點'
+    };
+    grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;color:#dc2626;font-size:13px;padding:16px">' + (emptyMsg[_navSelCategory] || '目前無可用點位') + '</div>';
+    return;
+  }
+  // 顏色對應
+  var colorMap = { manual:'#dc2626', cross:'#3b82f6', area:'#059669', sector:'#8b5cf6' };
+  var c = colorMap[_navSelCategory] || '#8b5cf6';
+  grid.innerHTML = filtered.map(function(p) {
+    return '<button onclick="selectNavPoint(\u0027' + p.label + '\u0027)" id="navpt_' + p.label + '" style="' +
+      'padding:10px 4px;border:2px solid #e2e8f0;border-radius:8px;background:white;' +
+      'font-family:inherit;font-size:13px;font-weight:600;color:#1e2a3a;cursor:pointer;' +
+      'transition:all .15s;text-align:center;line-height:1.3">' +
+      '<div style="font-size:16px;font-weight:800;color:' + c + '">' + p.label + '</div>' +
+      '<div style="font-size:10px;color:#94a3b8;margin-top:2px">' + p.shortTip + '</div>' +
+      '</button>';
+  }).join('');
+}
+
+function startNavWithSelected() {
+  if (!_navSelectedLabel || !_navPointsCache) return;
+  var target = null;
+  for (var i = 0; i < _navPointsCache.length; i++) {
+    if (_navPointsCache[i].label === _navSelectedLabel) { target = _navPointsCache[i]; break; }
+  }
+  if (!target) return;
+  closeNavSelectModal();
+  var frame = document.getElementById('contentFrame');
+  if (frame && frame.contentWindow) {
+    frame.contentWindow.postMessage({
+      type:        'startNavigation',
+      targetLabel: target.label,
+      targetPt:    target.pt
+    }, '*');
+  }
+}
+
+function selectNavPoint(label) {
+  _navSelectedLabel = label;
+  document.querySelectorAll('[id^="navpt_"]').forEach(function(btn) {
+    var sel = btn.id === 'navpt_' + label;
+    var colorMap = { manual:'#dc2626', cross:'#3b82f6', area:'#059669', sector:'#8b5cf6' };
+    var c = colorMap[_navSelCategory] || '#8b5cf6';
+    btn.style.borderColor = sel ? c : '#e2e8f0';
+    btn.style.background  = sel ? (c + '18') : 'white';
+  });
+  document.getElementById('navStartBtn').style.background = '#8b5cf6';
+}
+
+// ── 編輯地圖模式（全域旗標）──
+var _mapEditOn = false;
+
+function toggleMapEdit() {
+  _mapEditOn = !_mapEditOn;
+
+  // 確保目前顯示 current-events.html
+  var frame = document.getElementById('contentFrame');
+  var src = frame ? (frame.src || '') : '';
+  if (src.indexOf('current-events.html') === -1) {
+    showIframe('current-events.html');
+    return;
+  }
+  sendMapEditMsg();
+}
+
+function sendMapEditMsg() {
+  try {
+    var frame = document.getElementById('contentFrame');
+    if (frame && frame.contentWindow) {
+      frame.contentWindow.postMessage({ type: 'mapEditMode', on: _mapEditOn }, '*');
+    }
+  } catch(e) {}
+}
+
+
+
+
+</script>
+
+<!-- 導航點位選擇 Modal（兩步流程）-->
+<div id="navSelectModal" style="
+  display:none; position:fixed; inset:0; z-index:99999;
+  background:rgba(0,0,0,.5); align-items:center; justify-content:center;">
+  <div style="
+    background:white; border-radius:14px; padding:0;
+    max-width:440px; width:92%; box-shadow:0 8px 32px rgba(0,0,0,.25);
+    font-family:-apple-system,BlinkMacSystemFont,'Microsoft JhengHei',sans-serif;
+    display:flex; flex-direction:column; overflow:hidden; max-height:92vh;">
+
+    <!-- 共用標頭 -->
+    <div style="display:flex;align-items:center;justify-content:space-between;
+      padding:16px 20px;border-bottom:1px solid #e2e8f0;background:#f8fafc">
+      <div style="font-size:16px;font-weight:700;color:#1e2a3a">導航至量測點</div>
+      <button onclick="closeNavSelectModal()" style="background:none;border:none;font-size:18px;cursor:pointer;color:#94a3b8;line-height:1">✕</button>
+    </div>
+
+    <!-- 步驟1：選類型 -->
+    <div id="navTypeStep" style="display:flex;flex-direction:column;gap:0;padding:16px 20px 20px;max-height:70vh;overflow-y:auto">
+      <div style="font-size:13px;color:#6b7a92;margin-bottom:14px">請選擇量測點類型：</div>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <button class="nav-type-normal" onclick="navChooseCategory('manual')" style="
+          display:flex;align-items:center;gap:14px;padding:14px 16px;
+          border:2px solid #e2e8f0;border-radius:10px;background:white;
+          font-family:inherit;cursor:pointer;transition:all .15s;text-align:left"
+          onmouseover="this.style.borderColor='#dc2626';this.style.background='#fff5f5'"
+          onmouseout="this.style.borderColor='#e2e8f0';this.style.background='white'">
+          <span style="width:24px;height:24px;border-radius:50%;background:#dc2626;display:inline-block;flex-shrink:0"></span>
+          <div>
+            <div style="font-size:15px;font-weight:700;color:#1e2a3a">人工設定量測點</div>
+            <div style="font-size:12px;color:#94a3b8;margin-top:2px">右鍵地圖手動新增的 T01、T02… 等點位</div>
+          </div>
+          <span style="margin-left:auto;color:#d1d5db;font-size:18px">›</span>
+        </button>
+        <button class="nav-type-normal" onclick="navChooseCategory('cross')" style="
+          display:flex;align-items:center;gap:14px;padding:14px 16px;
+          border:2px solid #e2e8f0;border-radius:10px;background:white;
+          font-family:inherit;cursor:pointer;transition:all .15s;text-align:left"
+          onmouseover="this.style.borderColor='#3b82f6';this.style.background='#eff6ff'"
+          onmouseout="this.style.borderColor='#e2e8f0';this.style.background='white'">
+          <span style="width:24px;height:24px;border-radius:50%;background:#3b82f6;display:inline-block;flex-shrink:0"></span>
+          <div>
+            <div style="font-size:15px;font-weight:700;color:#1e2a3a">1km橫切面量測點</div>
+            <div style="font-size:12px;color:#94a3b8;margin-top:2px">A01～A20，需設定風向才可使用</div>
+          </div>
+          <span style="margin-left:auto;color:#d1d5db;font-size:18px">›</span>
+        </button>
+        <button class="nav-type-normal" onclick="navChooseCategory('area')" style="
+          display:flex;align-items:center;gap:14px;padding:14px 16px;
+          border:2px solid #e2e8f0;border-radius:10px;background:white;
+          font-family:inherit;cursor:pointer;transition:all .15s;text-align:left"
+          onmouseover="this.style.borderColor='#059669';this.style.background='#f0fdf4'"
+          onmouseout="this.style.borderColor='#e2e8f0';this.style.background='white'">
+          <span style="width:24px;height:24px;border-radius:50%;background:#059669;display:inline-block;flex-shrink:0"></span>
+          <div>
+            <div style="font-size:15px;font-weight:700;color:#1e2a3a">附近場域量測點</div>
+            <div style="font-size:12px;color:#94a3b8;margin-top:2px">附近特定場域的預設量測點位</div>
+          </div>
+          <span style="margin-left:auto;color:#d1d5db;font-size:18px">›</span>
+        </button>
+        <button class="nav-type-normal" onclick="navChooseCategory('sector')" style="
+          display:flex;align-items:center;gap:14px;padding:14px 16px;
+          border:2px solid #e2e8f0;border-radius:10px;background:white;
+          font-family:inherit;cursor:pointer;transition:all .15s;text-align:left"
+          onmouseover="this.style.borderColor='#8b5cf6';this.style.background='#f5f3ff'"
+          onmouseout="this.style.borderColor='#e2e8f0';this.style.background='white'">
+          <span style="width:24px;height:24px;border-radius:50%;background:#8b5cf6;display:inline-block;flex-shrink:0"></span>
+          <div>
+            <div style="font-size:15px;font-weight:700;color:#1e2a3a">5km十點偵測量測點</div>
+            <div style="font-size:12px;color:#94a3b8;margin-top:2px">編號 1～10，需設定風向才可使用</div>
+          </div>
+          <span style="margin-left:auto;color:#d1d5db;font-size:18px">›</span>
+        </button>
+      </div>
+      <button onclick="closeNavSelectModal()" style="
+        margin-top:14px;padding:9px;border:1px solid #e2e8f0;border-radius:8px;
+        background:none;font-family:inherit;font-size:14px;color:#6b7a92;cursor:pointer">
+        取消
+      </button>
+    </div>
+
+    <!-- 步驟2：選點位 -->
+    <div id="navPointStep" style="display:none;flex-direction:column;gap:0;padding:16px 20px 20px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px">
+        <button onclick="navBackToType()" style="background:none;border:none;cursor:pointer;color:#1a56db;font-size:13px;padding:0;font-family:inherit">‹ 返回</button>
+        <span id="navPointStepTitle" style="font-size:14px;font-weight:700;color:#1e2a3a"></span>
+      </div>
+      <div id="navPointGrid" style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;max-height:280px;overflow-y:auto"></div>
+      <div style="display:flex;gap:8px;margin-top:14px">
+        <button onclick="closeNavSelectModal()" style="
+          flex:1;padding:9px;border:1px solid #e2e8f0;border-radius:8px;
+          background:none;font-family:inherit;font-size:14px;color:#6b7a92;cursor:pointer">
+          取消
+        </button>
+        <button onclick="startNavWithSelected()" id="navStartBtn" style="
+          flex:2;padding:9px;border:none;border-radius:8px;
+          background:#d1d5db;color:white;font-family:inherit;
+          font-size:14px;font-weight:700;cursor:pointer">
+          開始導航
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ════════════════════════════════════════════
+     登入遮罩（預設顯示；登入成功後隱藏）
+     ════════════════════════════════════════════ -->
+<div id="loginOverlay">
+  <div class="login-card">
+    <div class="login-logo">☢️</div>
+    <div class="login-title">輻災應變決策資訊平台(demo)</div>
+
+    <!-- 帳密登入 -->
+    <div id="normalLoginSection">
+      <input class="login-field" id="loginAcc" type="text"
+        placeholder="帳號" autocomplete="username"
+        onkeydown="if(event.key==='Enter')document.getElementById('loginPwd').focus()">
+      <div style="width:100%;position:relative">
+        <input class="login-field" id="loginPwd" type="password"
+          placeholder="密碼" autocomplete="current-password"
+          style="padding-right:44px"
+          onkeydown="if(event.key==='Enter')submitLogin()">
+        <button id="loginPwdEye" onclick="toggleLoginPwd()" type="button"
+          style="position:absolute;right:12px;top:50%;transform:translateY(-50%);
+          background:none;border:none;cursor:pointer;font-size:18px;color:#4a6080;
+          line-height:1;padding:0">👁</button>
+      </div>
+      <div class="login-err" id="loginErr"></div>
+      <button class="login-btn" id="loginSubmitBtn" onclick="submitLogin()">登入</button>
+    </div><!-- end normalLoginSection -->
+  </div>
+</div>
+
+<script>
+// ════════════════════════════════════════════════════════════
+// 登入 / 登出 功能
+// ════════════════════════════════════════════════════════════
+
+// ── 開啟登入 Modal（行動版漢堡選單用）──
+function openLoginModal() {
+  document.getElementById('loginOverlay').classList.remove('hide');
+}
+
+// ── 送出登入：向 GAS 查詢帳號密碼 ──
+function submitLogin() {
+  var acc = document.getElementById('loginAcc').value.trim();
+  var pwd = document.getElementById('loginPwd').value.trim();
+  var errEl = document.getElementById('loginErr');
+  var btn   = document.getElementById('loginSubmitBtn');
+
+  if (!acc || !pwd) {
+    _showLoginErr('請輸入帳號和密碼');
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = '驗證中…';
+  errEl.classList.remove('show');
+
+  _jsonpGet(SHEETS_URL + '?action=login&acc=' + encodeURIComponent(acc) + '&pwd=' + encodeURIComponent(pwd), function(data) {
+    btn.disabled = false;
+    btn.textContent = '登入';
+
+    if (!data || !data.ok) {
+      _showLoginErr(data && data.msg ? data.msg : '帳號或密碼錯誤，請重試');
+      return;
+    }
+
+    // ── 登入成功：存入 localStorage，帶 lastActivity ──
+    var user = { name: data.name, isAdmin: !!data.isAdmin, acc: acc, team: data.team || '', group: data.group || '', lastActivity: Date.now() };
+    try { localStorage.setItem('radAuth', JSON.stringify(user)); sessionStorage.removeItem('railOn'); sessionStorage.removeItem('trkShare'); localStorage.removeItem('_layerPrefsV2'); localStorage.removeItem('_selEventsV1'); localStorage.removeItem('_layerPrefs'); } catch(e) {}
+
+    _applyAuthUI(user);
+    document.getElementById('loginOverlay').classList.add('hide');
+    showIframe('current-events.html');
+  });
+}
+
+// ── 顯示登入錯誤 ──
+function _showLoginErr(msg) {
+  var el = document.getElementById('loginErr');
+  el.textContent = msg;
+  el.classList.add('show');
+  // 抖動視覺提示
+  var card = el.closest('.login-card');
+  if (card) {
+    card.style.animation = 'none';
+    setTimeout(function(){ card.style.animation = ''; }, 10);
+  }
+}
+
+// ── 套用登入後 UI（可從 sessionStorage 恢復時呼叫）──
+function _applyAuthUI(user) {
+  // 已登入（含 F5 重新整理後從 localStorage 還原）→ 關掉登入遮罩
+  var _ov = document.getElementById('loginOverlay');
+  if (_ov) _ov.classList.add('hide');
+
+  // 隱藏登入按鈕
+  var loginBtn = document.getElementById('topbarLoginBtn');
+  if (loginBtn) loginBtn.style.display = 'none';
+
+  // 顯示所有 auth-hidden 元素（nav、登出等）
+  document.querySelectorAll('.auth-hidden').forEach(function(el) {
+    el.classList.remove('auth-hidden');
+  });
+
+  // 若非管理員，再次隱藏後台功能
+  var adminNav = document.getElementById('tnav-admin');
+  var adminSec = document.getElementById('drawerAdminSection');
+  if (user.isAdmin === true) {
+    if (adminNav) adminNav.style.display = '';
+    if (adminSec) adminSec.style.display = '';
+  } else {
+    if (adminNav) adminNav.style.display = 'none';
+    if (adminSec) adminSec.style.display = 'none';
+  }
+
+  // 顯示姓名（topbar 姓名下拉）
+  var nameEl = document.getElementById('topbarName');
+  var label = '';
+  if (nameEl) {
+      // 帳密登入：顯示「組別・姓名」
+      var dispGroup = user.group || '';
+      label = dispGroup ? (dispGroup + '・' + user.name) : user.name;
+    
+    nameEl.textContent = label;
+  }
+  // 手機版姓名同步
+  var nameMobileEl = document.getElementById('topbarNameMobile');
+  if (nameMobileEl) nameMobileEl.textContent = label;
+
+  // 隱藏抽屜中的「登入」區塊
+  var drawerLogin = document.getElementById('drawerLoginSection');
+  if (drawerLogin) drawerLogin.style.display = 'none';
+
+  // 啟動任務角標輪詢（非管理員才需要）
+  _startTaskBadgePolling();
+}
+
+// ── 登出 ──
+function doLogout() {
+  try { localStorage.removeItem('radAuth'); sessionStorage.removeItem('railOn'); sessionStorage.removeItem('trkShare'); localStorage.removeItem('_layerPrefsV2'); localStorage.removeItem('_selEventsV1'); localStorage.removeItem('_layerPrefs'); } catch(e) {}
+  history.replaceState('', document.title, window.location.pathname);
+  window.location.reload();
+}
+
+// ════════════════════════════════════════════════════════════
+var _taskBadgeTimer = null;
+
+function _startTaskBadgePolling() {
+  _fetchTaskBadge();
+  clearInterval(_taskBadgeTimer);
+  _taskBadgeTimer = setInterval(_fetchTaskBadge, 30000); // 每 30 秒更新
+}
+
+function _fetchTaskBadge() {
+  var filterKey = _getMyTaskFilterKey(); // e.g. "技術組-北一小隊" or "參謀組"
+
+  _jsonpGet(SHEETS_URL + '?action=tasks', function(data) {
+    if (!data || !data.tasks) return;
+
+    var myCount  = 0;
+    var allSeen  = {};
+    var allCount = 0;
+
+    data.tasks.forEach(function(t) {
+      if (t.status !== 'pending') return;
+      // 所有任務：合併同批（相同 eventId+title+content）只算一筆
+      var key = (t.eventId || '') + '|' + (t.title || '') + '|' + (t.content || '');
+      if (!allSeen[key]) { allSeen[key] = true; allCount++; }
+      // 隊別任務：不合併，照自己那份算
+      if (filterKey) {
+        var tgt = (t.target || '').trim();
+        if (tgt === filterKey || tgt.indexOf(filterKey) === 0) myCount++;
+      }
+    });
+
+    // 同步給地圖左側圖示列的「任務」角標
+    window._railBadge = { my: filterKey ? myCount : 0, all: allCount };
+    _sendRailBadge();
+  });
+}
+
+function onLogoClick(e) {
+  try {
+    var s = localStorage.getItem('radAuth');
+    if (s) {
+      e.preventDefault();
+      showIframe('current-events.html');
+      return false;
+    }
+  } catch(err) {}
+  return true; // 未登入：正常跳頁
+}
+
+// ── 編輯事件 → 確保在地圖頁 + 開啟 mapEditMode，不換頁 ──
+function openEditEventPage() {
+  var frame = document.getElementById('contentFrame');
+  var src = frame ? (frame.src || '') : '';
+  if (src.indexOf('current-events.html') === -1) {
+    _mapEditOn = true;
+    showIframe('current-events.html');
+    return;
+  }
+  _mapEditOn = !_mapEditOn;
+  sendMapEditMsg();
+}
+
+
+
+
+var _pendingMyTask = false;
+function _getMyTeam() {
+  try { var s = localStorage.getItem('radAuth'); if (s) return JSON.parse(s).team || ''; } catch(e) {}
+  return '';
+}
+function _getMyGroup() {
+  try { var s = localStorage.getItem('radAuth'); if (s) return JSON.parse(s).group || ''; } catch(e) {}
+  return '';
+}
+// 依組別決定任務過濾 key：技術組用 group-team，參謀組/新聞組用 group
+function _getMyTaskFilterKey() {
+  var group = _getMyGroup();
+  var team  = _getMyTeam();
+  if (group === '技術組') return team ? group + '-' + team : group; // "技術組-北三小隊"
+  return group; // "參謀組" or "新聞組"
+}
+function openMyTaskModal(team, keepFab) {
+  if (!keepFab) reportFabsOff();   // 從回報按鈕的「回報任務」開的不算換頁
+  var frame = document.getElementById('contentFrame');
+  var src = frame ? (frame.src || '') : '';
+  if (!src || src === '' || src.indexOf('current-events') === -1) {
+    _pendingMyTask = true;
+    showIframe('current-events.html');
+    return;
+  }
+  var filterKey = _getMyTaskFilterKey();
+  var group = _getMyGroup();
+  var myTeam = _getMyTeam();
+  var label = '';
+  if (group === '技術組') label = myTeam ? group + '-' + myTeam : group;
+  else label = group;
+  setTimeout(function() {
+    try { frame.contentWindow.postMessage({ type: 'openMyTask', team: filterKey, label: label }, '*'); } catch(e) {}
+  }, 100);
+}
+function toggleLoginPwd() {
+  var f = document.getElementById('loginPwd');
+  var b = document.getElementById('loginPwdEye');
+  if (!f || !b) return;
+  if (f.type === 'password') { f.type = 'text'; b.textContent = '🙈'; }
+  else { f.type = 'password'; b.textContent = '👁'; }
+}
+
+// ── Enter 鍵支援 ──
+document.getElementById('loginOverlay').addEventListener('keydown', function(e) {
+  if (e.key === 'Enter') submitLogin();
+}, true);
+</script>
+
+
+<!-- ════════════════════════════════════════════════════════════
+     閾值設定 Modal（後台功能）
+     劑量率顏色分界：綠 < 暖區閾值 ≤ 橘 < 熱區閾值 ≤ 紅
+     存試算表「系統設定」分頁（GAS: getThresholds / saveThresholds，一律以 μSv/h 儲存）
+════════════════════════════════════════════════════════════ -->
+<style>
+  #msModal .th-lv { display:flex; align-items:center; gap:10px; padding:8px 0;
+    border-bottom:1px solid #f1f5f9; font-size:14px; color:#1e2a3a; }
+  #msModal .th-lv:last-child { border-bottom:none; }
+  #msModal .th-dot { width:14px; height:14px; border-radius:50%; flex-shrink:0; }
+  #msModal .th-lvname { font-weight:700; width:76px; flex-shrink:0; }
+  #msModal .th-lvrange { font-family:ui-monospace,'Cascadia Mono',monospace; font-size:14px; }
+  #msModal .th-field { margin-top:14px; }
+  #msModal .th-field label { display:block; font-size:14px; font-weight:600; color:#1e2a3a; margin-bottom:6px; }
+  #msModal .th-field .th-hint { font-weight:400; color:#94a3b8; }
+  #msModal .th-inrow { display:flex; gap:8px; }
+  #msModal .th-inrow input { flex:1; min-width:0; padding:8px 12px; border:1px solid #e2e8f0;
+    border-radius:8px; font-size:16px; font-family:ui-monospace,'Cascadia Mono',monospace; outline:none; }
+  #msModal .th-inrow input:focus { border-color:#1a56db; box-shadow:0 0 0 3px rgba(26,86,219,.1); }
+  #msModal .th-inrow input.th-bad { border-color:#dc2626; }
+  #msModal .th-inrow select { width:104px; padding:8px; border:1px solid #e2e8f0; border-radius:8px;
+    font-size:16px; font-family:inherit; background:white; color:#1e2a3a; }
+  #msModal .th-def { font-size:14px; color:#94a3b8; margin-top:4px; }
+  #msModal .th-err { color:#dc2626; font-size:14px; margin-top:10px; min-height:18px; }
+  #msModal .th-meta { font-size:14px; color:#6b7a92; margin-top:10px; line-height:1.6; }
+  #msModal .th-btns { display:flex; gap:8px; margin-top:14px; }
+  #msModal .th-btn { padding:9px; border-radius:8px; font-family:inherit; font-size:14px; cursor:pointer; }
+  #msModal .th-btn-reset { flex:1; border:1px solid #e2e8f0; background:white; color:#1e2a3a; }
+  #msModal .th-btn:disabled { opacity:.5; cursor:not-allowed; }
+  #msModal .th-tag { display:inline-block; font-size:14px; padding:1px 8px; border-radius:10px; margin-left:6px; font-weight:400; }
+  #msModal .th-tag-def { background:#ecfdf5; color:#15803d; border:1px solid #bbf7d0; }
+  #msModal .th-tag-cus { background:#fff7ed; color:#c2410c; border:1px solid #fed7aa; }
+</style>
+
+<script>
+var TH_DEFAULT = { warm: 0.5, hot: 100 };   // μSv/h
+
+// 量測數值設定視窗開啟時，一併載入顏色分界
+function _thInit() {
+  document.getElementById('thErr').textContent = '';
+  document.getElementById('thMeta').textContent = '讀取中…';
+  // 先用快取值顯示，再向 GAS 取最新值
+  try {
+    var c = JSON.parse(localStorage.getItem('radDoseTh') || 'null');
+    if (c && c.warm > 0 && c.hot > c.warm) thSetInputs(c.warm, c.hot);
+    else thSetInputs(TH_DEFAULT.warm, TH_DEFAULT.hot);
+  } catch(e) { thSetInputs(TH_DEFAULT.warm, TH_DEFAULT.hot); }
+  thLoad();
+}
+
+// 數值格式化（去掉浮點尾數）
+function thFmt(v) { return String(parseFloat(v.toPrecision(10))); }
+// μSv/h 數值 → 顯示字串（≥1000 自動用 mSv/h）
+function thFmtDose(u) { return u >= 1000 ? thFmt(u / 1000) + ' mSv/h' : thFmt(u) + ' μSv/h'; }
+
+// 填入輸入框：≥1000 μSv/h 自動切成 mSv/h 顯示
+function thSetOne(inId, selId, u) {
+  var useM = u >= 1000;
+  document.getElementById(selId).value = useM ? 'm' : 'u';
+  document.getElementById(inId).value  = thFmt(useM ? u / 1000 : u);
+}
+function thSetInputs(w, h) {
+  thSetOne('thInWarm', 'thUnitWarm', w);
+  thSetOne('thInHot',  'thUnitHot',  h);
+  thOnInput();
+}
+
+// 讀取輸入並換算成 μSv/h
+function thRead() {
+  var w = parseFloat(document.getElementById('thInWarm').value);
+  var h = parseFloat(document.getElementById('thInHot').value);
+  if (document.getElementById('thUnitWarm').value === 'm') w = w * 1000;
+  if (document.getElementById('thUnitHot').value  === 'm') h = h * 1000;
+  if (!isNaN(w)) w = parseFloat(w.toPrecision(10));
+  if (!isNaN(h)) h = parseFloat(h.toPrecision(10));
+  var wBad = isNaN(w) || w <= 0;
+  var hBad = isNaN(h) || h <= 0 || (!wBad && h <= w);
+  var err = wBad ? '暖區閾值必須是大於 0 的數字'
+          : (isNaN(h) || h <= 0) ? '熱區閾值必須是大於 0 的數字'
+          : hBad ? '熱區閾值必須大於暖區閾值' : '';
+  return { warm: w, hot: h, wBad: wBad, hBad: hBad, err: err };
+}
+
+function thOnInput() {
+  var r = thRead();
+  document.getElementById('thInWarm').classList.toggle('th-bad', r.wBad);
+  document.getElementById('thInHot').classList.toggle('th-bad', r.hBad);
+  document.getElementById('thErr').textContent = r.err;
+  if (!r.err) {
+    // 預覽與地圖數值顯示規則一致：< 1000 μSv/h 用 μSv/h，≥ 1000 μSv/h 自動改 mSv/h
+    var wS = thFmtDose(r.warm);
+    var hS = thFmtDose(r.hot);
+    document.getElementById('thRgG').textContent = '< ' + wS;
+    document.getElementById('thRgO').textContent = wS + ' ～ < ' + hS;
+    document.getElementById('thRgR').textContent = '≥ ' + hS;
+  }
+  _msAllCheck();
+}
+
+function thRenderMeta(d) {
+  var isDef = (d.warm === TH_DEFAULT.warm && d.hot === TH_DEFAULT.hot);
+  document.getElementById('thTag').innerHTML = isDef
+    ? '<span class="th-tag th-tag-def">預設值</span>'
+    : '<span class="th-tag th-tag-cus">自訂值</span>';
+  var esc = function(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); };
+  var m = '目前生效：暖區 ' + thFmtDose(d.warm) + '、熱區 ' + thFmtDose(d.hot);
+  if (d.updatedAt) m += '<br>最後更新：' + esc(d.updatedAt) + (d.updatedBy ? '（' + esc(d.updatedBy) + '）' : '');
+  document.getElementById('thMeta').innerHTML = m;
+}
+
+function thLoad(cb) {
+  _jsonpGet(SHEETS_URL + '?action=getThresholds', function(d) {
+    if (!d || !d.ok) {
+      document.getElementById('thMeta').textContent = '讀取失敗，請確認 GAS 已加入 getThresholds 並重新部署。';
+      _msLoaded.th = null;
+      if (cb) cb(null);
+      return;
+    }
+    d.warm = parseFloat(d.warm); d.hot = parseFloat(d.hot);
+    _msLoaded.th = { warm: d.warm, hot: d.hot };
+    thSetInputs(d.warm, d.hot);
+    thRenderMeta(d);
+    try { localStorage.setItem('radDoseTh', JSON.stringify({ warm: d.warm, hot: d.hot })); } catch(e) {}
+    if (cb) cb(d);
+  });
+}
+
+// 通知地圖 iframe 立即套用新閾值
+function thNotifyFrame(w, h) {
+  try {
+    var f = document.getElementById('contentFrame');
+    if (f && f.contentWindow) f.contentWindow.postMessage({ type: 'doseThresholds', warm: w, hot: h }, '*');
+  } catch(e) {}
+}
+
+// ── 污染值顏色分界（GAS v35：getThresholds 的 aHot/bHot，saveContamThresholds）：α、β 各一個熱區閾值 ──
+function _ctV(id) { return document.getElementById(id).value.trim(); }
+function ctFill(d) {
+  var f = function(v) { return v > 0 ? thFmt(v) : ''; };
+  document.getElementById('ctAH').value = f(d.aHot);
+  document.getElementById('ctBH').value = f(d.bHot);
+  ctOnInput();
+}
+function ctRead() {
+  var out = {}, err = '';
+  [['a', 'ctAH', 'α'], ['b', 'ctBH', 'β']].forEach(function(k) {
+    var rh = _ctV(k[1]), bad = false;
+    if (rh === '') out[k[0] + 'Hot'] = '';
+    else {
+      var h = parseFloat(rh);
+      if (!(h > 0)) { bad = true; if (!err) err = k[2] + '：熱區閾值要大於 0（或空白＝不分級）'; }
+      out[k[0] + 'Hot'] = h;
+    }
+    document.getElementById(k[1]).classList.toggle('th-bad', bad);
+  });
+  out.err = err;
+  return out;
+}
+function ctOnInput() {
+  var r = ctRead();
+  var e = document.getElementById('ctErr'); e.style.color = ''; e.textContent = r.err;
+  _msAllCheck();
+}
+function ctMeta(d) {
+  var esc = function(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); };
+  var one = function(t, h) { return t + (h > 0 ? '：熱區 ≥ ' + thFmt(h) + ' cps' : '：不分級'); };
+  var set = d.aHot > 0 || d.bHot > 0;
+  document.getElementById('ctTag').innerHTML = set ? '<span class="th-tag th-tag-cus">已設定</span>' : '<span class="th-tag th-tag-def">未設定</span>';
+  var m = '目前生效：' + one('α', d.aHot) + '；' + one('β', d.bHot);
+  if (d.contamUpdatedAt) m += '<br>最後更新：' + esc(d.contamUpdatedAt) + (d.contamUpdatedBy ? '（' + esc(d.contamUpdatedBy) + '）' : '');
+  document.getElementById('ctMeta').innerHTML = m;
+}
+function ctLoad(cb) {
+  _jsonpGet(SHEETS_URL + '?action=getThresholds', function(d) {
+    if (!d || !d.ok || !('aHot' in d) || ('aWarm' in d)) {
+      document.getElementById('ctMeta').textContent = '讀取失敗或 GAS 版本太舊（需要 GAS v35），請貼上新版並重新部署。';
+      document.getElementById('ctBtnClear').disabled = true;
+      _msLoaded.ct = null; _msAllCheck();
+      if (cb) cb(null);
+      return;
+    }
+    document.getElementById('ctBtnClear').disabled = false;
+    _msLoaded.ct = { aHot: d.aHot > 0 ? d.aHot : null, bHot: d.bHot > 0 ? d.bHot : null };
+    ctFill(d); ctMeta(d);
+    if (cb) cb(d);
+  });
+}
+function ctInit() {
+  document.getElementById('ctErr').textContent = '';
+  document.getElementById('ctMeta').textContent = '讀取中…';
+  try { var c = JSON.parse(localStorage.getItem('radContamTh') || 'null'); if (c) ctFill({ aHot: c.a && c.a.hot, bHot: c.b && c.b.hot }); } catch(e) {}
+  ctLoad();
+}
+// 還原／清除：只把欄位改回預設，按下方「儲存」才會生效
+function thResetDefault() {
+  thSetInputs(TH_DEFAULT.warm, TH_DEFAULT.hot);
+  _msAllHint();
+}
+function ctClear() {
+  ['ctAH', 'ctBH'].forEach(function(id) { document.getElementById(id).value = ''; });
+  ctOnInput();
+  _msAllHint();
+}
+</script>
+
+<!-- ════════════════════════════════════════════════════════════
+     量測數值設定 Modal（後台功能）
+     地圖只顯示最近 N 筆量測（手動＋自動合計，依回報時間），0 = 全部
+     存試算表「系統設定」分頁（GAS: getMsrLimit / saveMsrLimit）
+════════════════════════════════════════════════════════════ -->
+<style>
+  #msModal { display:none; position:fixed; inset:0; z-index:99999;
+    background:rgba(0,0,0,.5); align-items:center; justify-content:center; }
+  #msModal .ms-box { background:white; border-radius:14px; max-width:420px; width:92%;
+    box-shadow:0 8px 32px rgba(0,0,0,.25); display:flex; flex-direction:column; overflow:hidden; max-height:92vh;
+    font-family:-apple-system,BlinkMacSystemFont,'Microsoft JhengHei','PingFang TC',sans-serif; }
+  #msModal .ms-head { display:flex; align-items:center; justify-content:space-between;
+    padding:16px 20px; border-bottom:1px solid #e2e8f0; background:#f8fafc; }
+  #msModal .ms-title { font-size:16px; font-weight:700; color:#1e2a3a; }
+  #msModal .ms-x { background:none; border:none; font-size:18px; cursor:pointer; color:#94a3b8; line-height:1; }
+  #msModal .ms-body { padding:16px 20px 20px; overflow-y:auto; }
+  #msModal .ms-desc { font-size:14px; color:#6b7a92; line-height:1.7; margin-bottom:14px; }
+  #msModal .ms-opt { display:flex; align-items:center; gap:10px; padding:10px 12px; border:2px solid #e2e8f0;
+    border-radius:10px; margin-bottom:10px; cursor:pointer; font-size:14px; color:#1e2a3a; }
+  #msModal .ms-opt.sel { border-color:#1a56db; background:#eff6ff; }
+  #msModal .ms-opt input[type=radio] { width:18px; height:18px; margin:0; accent-color:#1a56db; }
+  #msModal .ms-opt input[type=number] { width:90px; padding:6px 10px; border:1px solid #e2e8f0; border-radius:8px;
+    font-size:16px; font-family:ui-monospace,'Cascadia Mono',monospace; outline:none; }
+  #msModal .ms-opt input[type=number]:focus { border-color:#1a56db; box-shadow:0 0 0 3px rgba(26,86,219,.1); }
+  #msModal .ms-def { font-size:14px; color:#94a3b8; margin:-2px 0 4px 2px; }
+  #msModal .ms-err { color:#dc2626; font-size:14px; margin-top:10px; min-height:18px; }
+  #msModal .ms-meta { font-size:14px; color:#6b7a92; margin-top:10px; line-height:1.6; }
+  #msModal .ms-btns { display:flex; gap:8px; margin-top:14px; }
+  #msModal .ms-btn { padding:9px; border-radius:8px; font-family:inherit; font-size:14px; cursor:pointer; }
+  #msModal .ms-btn-reset { flex:1; border:1px solid #e2e8f0; background:white; color:#1e2a3a; }
+  #msModal .ms-btn-cancel { flex:1; border:1px solid #e2e8f0; background:none; color:#6b7a92; }
+  #msModal .ms-btn-save { flex:1.4; border:none; background:#1a56db; color:white; font-weight:700; }
+  #msModal .ms-btn:disabled { opacity:.5; cursor:not-allowed; }
+  #msModal .ms-sec-title { font-size:15px; font-weight:700; color:#1e2a3a; margin:2px 0 10px; display:flex; align-items:center; }
+  /* 桌面版：左污染、中劑量率、右筆數三欄；窄螢幕改成上下排 */
+  #msModal .ms-box { max-width:1120px; }
+  #msModal .ms-body { padding:0; }
+  #msModal .ms-cols { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); }
+  #msModal .ms-col { padding:18px 22px 20px; min-width:0; }
+  #msModal .ms-col + .ms-col { border-left:1px solid #e2e8f0; }
+  #msModal .ms-foot { display:flex; align-items:center; gap:10px; padding:12px 20px; border-top:1px solid #e2e8f0; background:#f8fafc; }
+  #msModal .ms-status { flex:1; font-size:14px; color:#6b7a92; min-height:18px; line-height:1.5; }
+  #msModal .ms-foot .ms-btn { flex:0 0 auto; min-width:96px; padding:9px 18px; }
+  @media (max-width: 900px) {
+    #msModal .ms-box { max-width:440px; }
+    #msModal .ms-cols { grid-template-columns:1fr; }
+    #msModal .ms-col + .ms-col { border-left:none; border-top:1px solid #e2e8f0; }
+    #msModal .ms-foot { flex-wrap:wrap; }
+    #msModal .ms-status { flex-basis:100%; }
+    #msModal .ms-foot .ms-btn { flex:1; }
+  }
+</style>
+
+<div id="msModal" onclick="if(event.target===this)closeMsrLimitModal()">
+  <div class="ms-box">
+    <div class="ms-head">
+      <div class="ms-title">量測數值設定</div>
+      <button class="ms-x" onclick="closeMsrLimitModal()">✕</button>
+    </div>
+    <div class="ms-body">
+     <div class="ms-cols">
+      <!-- 左：污染 -->
+      <section class="ms-col">
+      <div class="ms-sec-title">污染值顏色分界<span id="ctTag"></span></div>
+      <div style="font-size:14px;color:#6b7a92;margin-bottom:8px;line-height:1.6">
+        地圖標籤切換成「符號」時，α／β 圓圈的底色：低於熱區閾值為冷區（綠），達到或超過為熱區（紅）。單位 cps（以 cpm 回報的會自動換算）。<br>
+        空白＝不分級，α 顯示紫色、β 顯示藍色。
+      </div>
+      <div class="th-field">
+        <label>α 熱區閾值 <span class="th-hint">（cps）</span></label>
+        <div class="th-inrow"><input type="number" id="ctAH" step="any" min="0" inputmode="decimal" placeholder="空白＝不分級" oninput="ctOnInput()"></div>
+      </div>
+      <div class="th-field">
+        <label>β 熱區閾值 <span class="th-hint">（cps）</span></label>
+        <div class="th-inrow"><input type="number" id="ctBH" step="any" min="0" inputmode="decimal" placeholder="空白＝不分級" oninput="ctOnInput()"></div>
+      </div>
+      <div class="th-err" id="ctErr"></div>
+      <div class="th-btns">
+        <button class="th-btn th-btn-reset" id="ctBtnClear" onclick="ctClear()">清除（不分級）</button>
+      </div>
+      <div class="th-meta" id="ctMeta"></div>
+      </section>
+
+      <!-- 中：劑量率 -->
+      <section class="ms-col">
+      <div class="ms-sec-title">劑量率顏色分界<span id="thTag"></span></div>
+      <div style="font-size:14px;color:#6b7a92;margin-bottom:8px;line-height:1.6">
+        地圖量測點、量測查詢表與事件「最大劑量率」的顏色分界：
+      </div>
+      <div class="th-lv"><span class="th-dot" style="background:#16a34a"></span><span class="th-lvname">冷區（綠）</span><span class="th-lvrange" id="thRgG">—</span></div>
+      <div class="th-lv"><span class="th-dot" style="background:#f97316"></span><span class="th-lvname">暖區（橘）</span><span class="th-lvrange" id="thRgO">—</span></div>
+      <div class="th-lv"><span class="th-dot" style="background:#dc2626"></span><span class="th-lvname">熱區（紅）</span><span class="th-lvrange" id="thRgR">—</span></div>
+
+      <div class="th-field">
+        <label for="thInWarm">暖區閾值 <span class="th-hint">（≥ 此值顯示橘色）</span></label>
+        <div class="th-inrow">
+          <input type="number" id="thInWarm" step="any" min="0" inputmode="decimal" oninput="thOnInput()">
+          <select id="thUnitWarm" onchange="thOnInput()"><option value="u">μSv/h</option><option value="m">mSv/h</option></select>
+        </div>
+        <div class="th-def">預設值：0.5 μSv/h</div>
+      </div>
+      <div class="th-field">
+        <label for="thInHot">熱區閾值 <span class="th-hint">（≥ 此值顯示紅色）</span></label>
+        <div class="th-inrow">
+          <input type="number" id="thInHot" step="any" min="0" inputmode="decimal" oninput="thOnInput()">
+          <select id="thUnitHot" onchange="thOnInput()"><option value="u">μSv/h</option><option value="m">mSv/h</option></select>
+        </div>
+        <div class="th-def">預設值：100 μSv/h（= 0.1 mSv/h）</div>
+      </div>
+
+      <div class="th-err" id="thErr"></div>
+      <div class="th-btns">
+        <button class="th-btn th-btn-reset" id="thBtnReset" onclick="thResetDefault()">還原預設值</button>
+      </div>
+      <div class="th-meta" id="thMeta"></div>
+      </section>
+
+      <!-- 右：筆數 -->
+      <section class="ms-col">
+      <div class="ms-sec-title">地圖顯示的量測筆數</div>
+      <div class="ms-desc">
+        設定地圖上顯示的量測數值筆數。手動與自動量測合併計算，依回報時間取最近的筆數。<br>
+        「回報數值查詢」表格仍顯示全部資料。
+      </div>
+      <label class="ms-opt" id="msOptN">
+        <input type="radio" name="msMode" id="msModeN" value="n" onchange="msOnInput()">
+        <span>只顯示最近</span>
+        <input type="number" id="msInN" min="1" step="1" inputmode="numeric" oninput="msPick('n')">
+        <span>筆</span>
+      </label>
+      <div class="ms-def">預設值：最近 15 筆</div>
+      <label class="ms-opt" id="msOptAll" style="margin-top:10px">
+        <input type="radio" name="msMode" id="msModeAll" value="all" onchange="msOnInput()">
+        <span>顯示全部筆數</span>
+      </label>
+      <div class="ms-err" id="msErr"></div>
+      <div class="ms-btns">
+        <button class="ms-btn ms-btn-reset" id="msBtnReset" onclick="msResetDefault()">還原預設值</button>
+      </div>
+      <div class="ms-meta" id="msMeta"></div>
+      </section>
+     </div>
+    </div>
+    <!-- 底部：一個儲存（只送出有變更的設定） -->
+    <div class="ms-foot">
+      <div class="ms-status" id="msAllStatus"></div>
+      <button class="ms-btn ms-btn-cancel" onclick="closeMsrLimitModal()">關閉</button>
+      <button class="ms-btn ms-btn-save" id="msAllSave" onclick="msAllSave()">儲存</button>
+    </div>
+  </div>
+</div>
+
+<script>
+var MS_DEFAULT = 15;
+
+function openMsrLimitModal() {
+  reportFabsOff();
+  document.getElementById('msModal').style.display = 'flex';
+  _msLoaded = { th: null, ct: null, ms: null }; _msSaving = false; _msStatus('');
+  var sb = document.getElementById('msAllSave'); if (sb) sb.textContent = '儲存';
+  _thInit();
+  ctInit();
+  document.getElementById('msErr').textContent = '';
+  document.getElementById('msMeta').textContent = '讀取中…';
+  var c = MS_DEFAULT;
+  try { var v = parseInt(localStorage.getItem('radMsrLimit'), 10); if (!isNaN(v) && v >= 0) c = v; } catch(e) {}
+  msSetInputs(c);
+  msLoad();
+}
+function closeMsrLimitModal() {
+  document.getElementById('msModal').style.display = 'none';
+}
+
+function msSetInputs(n) {
+  if (n === 0) {
+    document.getElementById('msModeAll').checked = true;
+    if (!document.getElementById('msInN').value) document.getElementById('msInN').value = MS_DEFAULT;
+  } else {
+    document.getElementById('msModeN').checked = true;
+    document.getElementById('msInN').value = n;
+  }
+  msOnInput();
+}
+function msPick(mode) {
+  document.getElementById(mode === 'all' ? 'msModeAll' : 'msModeN').checked = true;
+  msOnInput();
+}
+// 讀取目前選擇：回傳筆數（0 = 全部）或錯誤
+function msRead() {
+  if (document.getElementById('msModeAll').checked) return { limit: 0, err: '' };
+  var raw = document.getElementById('msInN').value.trim();
+  var n = parseInt(raw, 10);
+  if (!/^\d+$/.test(raw) || !(n >= 1)) return { limit: NaN, err: '請輸入 1 以上的整數' };
+  return { limit: n, err: '' };
+}
+function msOnInput() {
+  var all = document.getElementById('msModeAll').checked;
+  document.getElementById('msOptAll').classList.toggle('sel', all);
+  document.getElementById('msOptN').classList.toggle('sel', !all);
+  var r = msRead();
+  document.getElementById('msErr').style.color = '';
+  document.getElementById('msErr').textContent = r.err;
+  _msAllCheck();
+}
+function msDesc(n) { return n === 0 ? '顯示全部筆數' : '最近 ' + n + ' 筆'; }
+
+function msLoad(cb) {
+  _jsonpGet(SHEETS_URL + '?action=getMsrLimit', function(d) {
+    if (!d || !d.ok) {
+      document.getElementById('msMeta').textContent = '讀取失敗，請確認 GAS 已更新並重新部署。';
+      _msLoaded.ms = null;
+      if (cb) cb(null);
+      return;
+    }
+    var n = parseInt(d.limit, 10);
+    _msLoaded.ms = n;
+    msSetInputs(n);
+    var esc = function(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); };
+    var m = '目前生效：' + msDesc(n) + (n === MS_DEFAULT ? '（預設值）' : '');
+    if (d.updatedAt) m += '<br>最後更新：' + esc(d.updatedAt) + (d.updatedBy ? '（' + esc(d.updatedBy) + '）' : '');
+    document.getElementById('msMeta').innerHTML = m;
+    try { localStorage.setItem('radMsrLimit', String(n)); } catch(e) {}
+    if (cb) cb(n);
+  });
+}
+
+function msResetDefault() {
+  msSetInputs(MS_DEFAULT);
+  _msAllHint();
+}
+
+// ── 底部的「儲存」：三種設定一起檢查，只送出有變更的，存完讀回確認並通知地圖 ──
+var _msLoaded = { th: null, ct: null, ms: null };   // 從 GAS 讀到的目前值（用來判斷有沒有變更）
+var _msSaving = false;
+function _msStatus(t, color) { var e = document.getElementById('msAllStatus'); if (!e) return; e.style.color = color || ''; e.textContent = t || ''; }
+function _msAllHint() { _msStatus('已改回預設，按「儲存」才會生效', '#6b7a92'); }
+function _msAllChanges() {
+  var ch = [], t = thRead(), c = ctRead(), m = msRead();
+  var nz = function(v) { return v === '' || v == null ? null : v; };
+  if (!t.err && _msLoaded.th && (t.warm !== _msLoaded.th.warm || t.hot !== _msLoaded.th.hot)) ch.push('th');
+  if (!c.err && _msLoaded.ct && (nz(c.aHot) !== _msLoaded.ct.aHot || nz(c.bHot) !== _msLoaded.ct.bHot)) ch.push('ct');
+  if (!m.err && _msLoaded.ms != null && m.limit !== _msLoaded.ms) ch.push('ms');
+  return { list: ch, err: t.err || c.err || m.err, t: t, c: c, m: m };
+}
+function _msAllCheck() {
+  var b = document.getElementById('msAllSave');
+  if (!b || _msSaving) return;
+  var x = _msAllChanges();
+  b.disabled = !!x.err;
+}
+function msAllSave() {
+  var x = _msAllChanges();
+  if (x.err) { _msStatus('有欄位不正確，請先修正紅字的地方', '#dc2626'); return; }
+  if (!x.list.length) { _msStatus('沒有變更，不需要儲存'); return; }
+  var who = '';
+  try { var a = JSON.parse(localStorage.getItem('radAuth') || 'null'); who = (a && a.name) || ''; } catch(e) {}
+  var bodies = [];
+  if (x.list.indexOf('ct') >= 0) bodies.push({ action: 'saveContamThresholds', aHot: x.c.aHot, bHot: x.c.bHot, updatedBy: who });
+  if (x.list.indexOf('th') >= 0) bodies.push({ action: 'saveThresholds', warm: x.t.warm, hot: x.t.hot, updatedBy: who });
+  if (x.list.indexOf('ms') >= 0) bodies.push({ action: 'saveMsrLimit', limit: x.m.limit, updatedBy: who });
+  var btn = document.getElementById('msAllSave');
+  _msSaving = true; btn.disabled = true; btn.textContent = '儲存中…'; _msStatus('');
+  Promise.all(bodies.map(function(bd) {
+    return fetch(SHEETS_URL, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(bd) });
+  })).then(function() {
+    setTimeout(function() {
+      // 讀回三種設定，確認有變更的真的存進去了
+      var left = 3, got = {};
+      var done = function() {
+        if (--left) return;
+        _msSaving = false; btn.textContent = '儲存';
+        var bad = [], names = { ct: '污染值分界', th: '劑量率分界', ms: '顯示筆數' };
+        var nz = function(v) { return v === '' || v == null ? null : v; };
+        if (x.list.indexOf('ct') >= 0) {
+          var d = got.ct;
+          if (d && nz(x.c.aHot) === (d.aHot > 0 ? d.aHot : null) && nz(x.c.bHot) === (d.bHot > 0 ? d.bHot : null)) {
+            try {
+              var one = function(h) { return h > 0 ? { hot: h } : null; };
+              localStorage.setItem('radContamTh', JSON.stringify({ a: one(d.aHot), b: one(d.bHot) }));
+              var f1 = document.getElementById('contentFrame');
+              if (f1 && f1.contentWindow) f1.contentWindow.postMessage({ type: 'contamThresholds', aHot: d.aHot, bHot: d.bHot }, '*');
+            } catch(err) {}
+          } else bad.push('ct');
+        }
+        if (x.list.indexOf('th') >= 0) {
+          var t = got.th;
+          if (t && t.warm === x.t.warm && t.hot === x.t.hot) thNotifyFrame(t.warm, t.hot); else bad.push('th');
+        }
+        if (x.list.indexOf('ms') >= 0) {
+          if (got.ms === x.m.limit) {
+            try { var f2 = document.getElementById('contentFrame'); if (f2 && f2.contentWindow) f2.contentWindow.postMessage({ type: 'msrLimit', limit: x.m.limit }, '*'); } catch(e) {}
+          } else bad.push('ms');
+        }
+        _msAllCheck();
+        if (bad.length) _msStatus('以下設定儲存後讀回的值不一致，請稍後再試：' + bad.map(function(k) { return names[k]; }).join('、'), '#dc2626');
+        else _msStatus('✓ 已儲存：' + x.list.map(function(k) { return names[k]; }).join('、'), '#15803d');
+      };
+      ctLoad(function(d) { got.ct = d; done(); });
+      thLoad(function(d) { got.th = d; done(); });
+      msLoad(function(n) { got.ms = n; done(); });
+    }, 800);
+  }).catch(function() {
+    _msSaving = false; btn.textContent = '儲存'; _msAllCheck();
+    _msStatus('儲存失敗，請確認網路連線', '#dc2626');
+  });
+}
+</script>
+
+
+<!-- ════════════════════════════════════════════════════════════
+     現場直播浮動視窗（後台功能）
+     標題列拖曳移動、右下角拖曳調整大小；關閉時清空 src 停止播放
+════════════════════════════════════════════════════════════ -->
+<style>
+  #liveWin { display:none; position:fixed; z-index:9000; background:#0f172a;
+    border-radius:10px; box-shadow:0 10px 36px rgba(0,0,0,.45); overflow:hidden;
+    flex-direction:column; min-width:240px; min-height:170px;
+    font-family:-apple-system,BlinkMacSystemFont,'Microsoft JhengHei','PingFang TC',sans-serif; }
+  #liveWin .lw-head { display:flex; align-items:center; gap:8px; padding:8px 10px;
+    background:#1e293b; color:#fff; cursor:move; user-select:none; touch-action:none; flex-shrink:0; }
+  #liveWin .lw-dot { width:9px; height:9px; border-radius:50%; background:#ef4444; flex-shrink:0;
+    animation:lwBlink 1.4s infinite; }
+  @keyframes lwBlink { 50% { opacity:.25; } }
+  #liveWin .lw-title { font-size:14px; font-weight:700; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #liveWin .lw-btn { background:none; border:none; color:#cbd5e1; cursor:pointer; font-size:14px;
+    padding:2px 6px; border-radius:4px; text-decoration:none; line-height:1.4; }
+  #liveWin .lw-btn:hover { background:rgba(255,255,255,.12); color:#fff; }
+  #liveWin .lw-x { font-size:18px; line-height:1; }
+  #liveWin .lw-body { position:relative; flex:1; background:#000; }
+  #liveWin iframe { position:absolute; inset:0; width:100%; height:100%; border:0; }
+  #liveWin .lw-resize { position:absolute; right:0; bottom:0; width:22px; height:22px; cursor:nwse-resize;
+    touch-action:none; z-index:2;
+    background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.55) 50%,rgba(255,255,255,.55) 60%,transparent 60%,transparent 72%,rgba(255,255,255,.55) 72%,rgba(255,255,255,.55) 82%,transparent 82%); }
+  #liveWin.lw-busy iframe { pointer-events:none; }
+</style>
+<style>
+  #liveUrlModal { display:none; position:fixed; inset:0; z-index:99999;
+    background:rgba(0,0,0,.5); align-items:center; justify-content:center; }
+  #liveUrlModal .lu-box { background:white; border-radius:14px; max-width:440px; width:92%;
+    box-shadow:0 8px 32px rgba(0,0,0,.25); overflow:hidden;
+    font-family:-apple-system,BlinkMacSystemFont,'Microsoft JhengHei','PingFang TC',sans-serif; }
+  #liveUrlModal .lu-head { display:flex; align-items:center; justify-content:space-between;
+    padding:16px 20px; border-bottom:1px solid #e2e8f0; background:#f8fafc; }
+  #liveUrlModal .lu-title { font-size:16px; font-weight:700; color:#1e2a3a; }
+  #liveUrlModal .lu-x { background:none; border:none; font-size:18px; cursor:pointer; color:#94a3b8; line-height:1; }
+  #liveUrlModal .lu-body { padding:16px 20px 20px; }
+  #liveUrlModal .lu-label { font-size:14px; color:#64748b; margin-bottom:6px; }
+  #liveUrlModal input { width:100%; box-sizing:border-box; font-size:16px; padding:9px 11px;
+    border:1px solid #cbd5e1; border-radius:8px; outline:none; }
+  #liveUrlModal input:focus { border-color:#1a56db; box-shadow:0 0 0 3px rgba(26,86,219,.15); }
+  #liveUrlModal .lu-err { color:#dc2626; font-size:14px; min-height:18px; margin-top:6px; }
+  #liveUrlModal .lu-foot { display:flex; justify-content:flex-end; gap:8px; margin-top:8px; }
+  #liveUrlModal .lu-btn { font-size:14px; padding:8px 16px; border-radius:8px; cursor:pointer; border:1px solid #cbd5e1; background:white; color:#1e2a3a; }
+  #liveUrlModal .lu-ok { background:#1a56db; border-color:#1a56db; color:white; font-weight:700; }
+</style>
+<div id="liveUrlModal" onclick="if(event.target===this)closeLiveUrlModal()">
+  <div class="lu-box">
+    <div class="lu-head">
+      <span class="lu-title">現場直播</span>
+      <button class="lu-x" onclick="closeLiveUrlModal()">✕</button>
+    </div>
+    <div class="lu-body">
+      <div class="lu-label">請貼上 YouTube 直播分享網址</div>
+      <input type="text" id="liveUrlInput" placeholder="https://youtube.com/live/xxxxxxxxxxx?feature=share"
+        onkeydown="if(event.key==='Enter')submitLiveUrl()">
+      <div class="lu-err" id="liveUrlErr"></div>
+      <div class="lu-foot">
+        <button class="lu-btn" onclick="closeLiveUrlModal()">取消</button>
+        <button class="lu-btn lu-ok" onclick="submitLiveUrl()">開啟直播</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="liveWin">
+  <div class="lw-head" id="liveWinHead">
+    <span class="lw-dot"></span>
+    <span class="lw-title">現場直播</span>
+    <a class="lw-btn" id="liveWinYt" href="#" target="_blank" rel="noopener" title="在 YouTube 開啟">YouTube ↗</a>
+    <button class="lw-btn lw-x" onclick="closeLiveWin()" title="關閉">✕</button>
+  </div>
+  <div class="lw-body">
+    <iframe id="liveWinFrame" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+  </div>
+  <div class="lw-resize" id="liveWinResize"></div>
+</div>
+<script>
+// 直播網址由使用者每次點「現場直播」時貼上，解析出影片 ID 後嵌入
+var _liveWinPlaced = false;
+var _liveLastUrl = '';
+
+// 從各種 YouTube 網址取出 11 碼影片 ID（live/、watch?v=、youtu.be/、embed/、shorts/，或直接貼 ID）
+function parseYoutubeId(str) {
+  str = (str || '').trim();
+  if (/^[A-Za-z0-9_-]{11}$/.test(str)) return str;
+  var m = str.match(/(?:youtube\.com\/(?:live\/|embed\/|shorts\/|v\/|watch\?(?:.*&)?v=)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+  return m ? m[1] : null;
+}
+
+function openLiveWin() {
+  var inp = document.getElementById('liveUrlInput');
+  inp.value = _liveLastUrl;
+  document.getElementById('liveUrlErr').textContent = '';
+  document.getElementById('liveUrlModal').style.display = 'flex';
+  setTimeout(function() { inp.focus(); inp.select(); }, 50);
+}
+
+function closeLiveUrlModal() {
+  document.getElementById('liveUrlModal').style.display = 'none';
+}
+
+function submitLiveUrl() {
+  var url = document.getElementById('liveUrlInput').value;
+  var id = parseYoutubeId(url);
+  if (!id) {
+    document.getElementById('liveUrlErr').textContent = '無法辨識網址，請貼上 YouTube 直播分享網址';
+    return;
+  }
+  _liveLastUrl = url.trim();
+  closeLiveUrlModal();
+  showLiveWin(id);
+}
+
+function showLiveWin(id) {
+  var w = document.getElementById('liveWin');
+  var f = document.getElementById('liveWinFrame');
+  document.getElementById('liveWinYt').href = 'https://www.youtube.com/watch?v=' + id;
+  // 自動播放需靜音（瀏覽器限制），可在播放器內取消靜音
+  f.src = 'https://www.youtube.com/embed/' + id + '?autoplay=1&mute=1&playsinline=1&rel=0';
+  w.style.display = 'flex';
+  if (!_liveWinPlaced) {
+    var vw = window.innerWidth, vh = window.innerHeight;
+    var ww = Math.min(560, vw - 20);
+    var wh = Math.round(ww * 9 / 16) + 40;
+    w.style.width = ww + 'px';
+    w.style.height = wh + 'px';
+    w.style.left = Math.max(10, vw - ww - 20) + 'px';
+    w.style.top = Math.max(60, Math.min(80, vh - wh - 10)) + 'px';
+    _liveWinPlaced = true;
+  }
+}
+
+function closeLiveWin() {
+  document.getElementById('liveWin').style.display = 'none';
+  document.getElementById('liveWinFrame').src = 'about:blank';  // 停止播放
+}
+
+(function() {
+  var win = document.getElementById('liveWin');
+  var head = document.getElementById('liveWinHead');
+  var grip = document.getElementById('liveWinResize');
+  var mode = null, sx, sy, sl, st, sw, sh;
+
+  function start(e, m) {
+    if (m === 'move' && e.target.closest('.lw-btn')) return;
+    mode = m; sx = e.clientX; sy = e.clientY;
+    var r = win.getBoundingClientRect();
+    sl = r.left; st = r.top; sw = r.width; sh = r.height;
+    win.classList.add('lw-busy');
+    e.preventDefault();
+  }
+  head.addEventListener('pointerdown', function(e) { start(e, 'move'); });
+  grip.addEventListener('pointerdown', function(e) { start(e, 'size'); });
+
+  document.addEventListener('pointermove', function(e) {
+    if (!mode) return;
+    var dx = e.clientX - sx, dy = e.clientY - sy;
+    var vw = window.innerWidth, vh = window.innerHeight;
+    if (mode === 'move') {
+      var nl = Math.min(Math.max(sl + dx, 40 - sw), vw - 40);
+      var nt = Math.min(Math.max(st + dy, 0), vh - 36);
+      win.style.left = nl + 'px';
+      win.style.top = nt + 'px';
+    } else {
+      win.style.width = Math.max(240, Math.min(sw + dx, vw - sl)) + 'px';
+      win.style.height = Math.max(170, Math.min(sh + dy, vh - st)) + 'px';
+    }
+  });
+  function end() { if (mode) { mode = null; win.classList.remove('lw-busy'); } }
+  document.addEventListener('pointerup', end);
+  document.addEventListener('pointercancel', end);
+})();
+</script>
+<!-- ════════════════════════════════════════════════════════════
+     歷史事件查詢／各種紀錄／結束事件（2026-11 新增）
+════════════════════════════════════════════════════════════ -->
+<style>
+  .pn-note { font-size: 16px; color: #6b7a92; margin-bottom: 14px; line-height: 1.6; }
+  .pn-empty { text-align: center; color: #94a3b8; padding: 40px 0; font-size: 16px; line-height: 1.7; }
+  .pn-err { text-align: center; color: #dc2626; padding: 32px 0; font-size: 16px; line-height: 1.8; }
+  .pn-tablewrap { overflow-x: auto; background: white; border: 1px solid #e2e8f0; border-radius: 10px; }
+  .pn-table { width: 100%; border-collapse: collapse; font-size: 16px; }
+  .pn-table th { text-align: left; padding: 13px 18px; font-size: 16px; background: #f8fafc; color: #3d5070; font-weight: 700;
+    border-bottom: 1px solid #e2e8f0; white-space: nowrap; position: sticky; top: 0; }
+  .pn-table td { padding: 13px 18px; border-bottom: 1px solid #f1f5f9; line-height: 1.5; color: #1e2a3a; vertical-align: top; word-break: break-word; }
+  .pn-table td:first-child { white-space: nowrap; font-size: 16px; color: #4b5b73; }
+  .pn-table td, .pn-table th { vertical-align: middle; }
+  .pn-table .pn-col-fit { width: 1%; white-space: nowrap; }
+  .pn-table .pn-col-nw  { white-space: nowrap; }
+  .pn-table .pn-col-main { min-width: 260px; }
+  .pn-table th:hover { background: #eef3fb; }
+  .pn-sort { font-size: 14px; color: #c4ccd8; margin-left: 6px; letter-spacing: -1px; }
+  .pn-sort.on { color: #1a56db; }
+  .pn-d { font-variant-numeric: tabular-nums; }
+  .pn-t { font-variant-numeric: tabular-nums; color: #6b7a92; font-size: 16px; margin-top: 2px; }
+  .pn-table tr:last-child td { border-bottom: none; }
+  .pn-table tbody tr:nth-child(even) td { background: #fafcff; }
+  .pn-table tbody tr:hover td { background: #f0f6ff; }
+  .pn-ok { color: #16a34a; font-weight: 700; } .pn-bad { color: #dc2626; font-weight: 700; }
+  .pn-ev-type { display: inline-block; font-size: 14px; font-weight: 700; padding: 1px 8px; border-radius: 10px;
+    background: #f1f5f9; color: #3d5070; margin-left: 8px; vertical-align: 2px; }
+  .pn-btn { border: 1px solid #1a56db; background: white; color: #1a56db; border-radius: 8px; padding: 9px 16px;
+    font-size: 16px; font-weight: 600; cursor: pointer; font-family: inherit; white-space: nowrap; }
+  .pn-btn:hover { background: #eff6ff; }
+  .pn-ev-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pn-btn-replay { background: #1a56db; color: white; }
+  .pn-filter { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; background: white; border: 1px solid #e2e8f0;
+    border-radius: 10px; padding: 14px 16px; margin-bottom: 12px; }
+  .pn-f { display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: #3d5070; font-weight: 600; }
+  .pn-f input, .pn-f select { font-family: inherit; font-size: 16px; padding: 7px 10px; border: 1px solid #d0d8e4; border-radius: 8px;
+    background: white; color: #1e2a3a; min-height: 40px; box-sizing: border-box; }
+  .pn-f input[type=search] { width: 240px; }
+  .pn-f select { min-width: 170px; }
+  .pn-f-reset { height: 40px; }
+  .pn-hist .pn-hname { font-weight: 700; }
+  .pn-hist .pn-ev-btns { flex-wrap: nowrap; }
+  .pn-hist td:first-child { color: #1e2a3a; }
+  .pn-hist td { vertical-align: middle; }
+  /* 歷史事件查詢多了結束時間、處理時間兩欄：版面放寬、欄距縮小，操作按鈕不必左右捲動才看得到 */
+  .panel-body.pn-wide { max-width: 1440px; }
+  .pn-table.pn-hist th, .pn-table.pn-hist td { padding-left: 12px; padding-right: 12px; }
+  .pn-table.pn-hist .pn-col-main { min-width: 180px; }
+  @media (max-width: 600px) { .pn-f, .pn-f input[type=search], .pn-f select { width: 100%; } }
+  .pn-btn-replay:hover { background: #1648b8; }
+  @media (max-width: 600px) { .pn-btn-replay { display: none; } }   /* 回放目前只支援電腦版 */
+
+  #endEvModal { display: none; position: fixed; inset: 0; z-index: 99999; background: rgba(0,0,0,.5);
+    align-items: center; justify-content: center; }
+  #endEvModal .ee-box { background: white; border-radius: 14px; max-width: 440px; width: 92%;
+    box-shadow: 0 8px 32px rgba(0,0,0,.25); overflow: hidden;
+    font-family: -apple-system,BlinkMacSystemFont,'Microsoft JhengHei','PingFang TC',sans-serif; }
+  #endEvModal .ee-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px;
+    border-bottom: 1px solid #e2e8f0; background: #fef2f2; font-size: 16px; font-weight: 700; color: #991b1b; }
+  #endEvModal .ee-x { background: none; border: none; font-size: 18px; cursor: pointer; color: #94a3b8; line-height: 1; }
+  #endEvModal .ee-body { padding: 16px 20px; font-size: 14px; color: #1e2a3a; }
+  #endEvModal select { width: 100%; padding: 9px 10px; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 16px;
+    font-family: inherit; margin-top: 6px; background: white; }
+  #endEvModal .ee-warn { margin-top: 12px; padding: 10px 12px; background: #fff7ed; border: 1px solid #fed7aa;
+    border-radius: 8px; font-size: 14px; color: #9a3412; line-height: 1.6; }
+  #endEvModal .ee-chk { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; font-size: 14px; cursor: pointer; }
+  #endEvModal .ee-msg { min-height: 18px; margin-top: 8px; font-size: 14px; color: #dc2626; }
+  #endEvModal .ee-foot { display: flex; gap: 8px; justify-content: flex-end; padding: 12px 20px 16px; }
+  #endEvModal .ee-cancel { border: 1px solid #e2e8f0; background: white; border-radius: 8px; padding: 9px 16px;
+    font-size: 14px; cursor: pointer; font-family: inherit; color: #3d5070; }
+  #endEvModal .ee-go { border: none; background: #dc2626; color: white; border-radius: 8px; padding: 9px 18px;
+    font-size: 14px; font-weight: 700; cursor: pointer; font-family: inherit; }
+  #endEvModal .ee-go:disabled { opacity: .45; cursor: not-allowed; }
+  #endEvModal .ee-pend { margin-top: 12px; padding: 10px 12px; border-radius: 8px; font-size: 14px; line-height: 1.6; }
+  #endEvModal .ee-pend.bad { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+  #endEvModal .ee-pend.ok { background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; }
+  #endEvModal .ee-pend ul { margin: 6px 0 0; padding-left: 20px; max-height: 160px; overflow-y: auto; }
+</style>
+
+<div id="endEvModal" onclick="if(event.target===this)closeEndEventModal()">
+  <div class="ee-box">
+    <div class="ee-head"><span>結束事件</span><button class="ee-x" onclick="closeEndEventModal()">✕</button></div>
+    <div class="ee-body">
+      <label for="endEvSelect">要結束的事件</label>
+      <select id="endEvSelect" onchange="document.getElementById('endEvConfirm').checked=false;_endEvReset()"><option value="">載入中…</option></select>
+      <div class="ee-pend" id="endEvPend" style="display:none"></div>
+      <div class="ee-warn">結束後，這個事件會從「目前事件」移到「歷史事件查詢」，只能唯讀檢視，不能再回報或派送任務。</div>
+      <label class="ee-chk"><input type="checkbox" id="endEvConfirm" onchange="_endEvSync()" style="margin-top:3px"><span>我確認要結束這個事件</span></label>
+      <div class="ee-msg" id="endEvMsg"></div>
+    </div>
+    <div class="ee-foot">
+      <button class="ee-cancel" onclick="closeEndEventModal()">取消</button>
+      <button class="ee-go" id="endEvGo" onclick="submitEndEvent()" disabled>結束事件</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// 送往 GAS 的寫入一律自動帶上操作者「姓名(帳號)」，供異動紀錄使用（不影響原本送出的內容）
+(function() {
+  var _f = window.fetch;
+  if (!_f || window.__byShim) return;
+  window.__byShim = true;
+  window.fetch = function(u, o) {
+    try {
+      if (o && o.method === 'POST' && typeof o.body === 'string' && String(u).indexOf('script.google.com') > -1) {
+        var a = JSON.parse(localStorage.getItem('radAuth') || '{}');
+        var b = JSON.parse(o.body);
+        if (b && typeof b === 'object' && !b._by && (a.name || a.acc)) {
+          b._by = (a.name || '') + (a.acc ? '(' + a.acc + ')' : '');
+          o.body = JSON.stringify(b);
+        }
+      }
+    } catch (e) {}
+    return _f.apply(this, arguments);
+  };
+})();
+
+function _pnEsc(v) {
+  return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function _pnIsAdmin() {
+  try { return !!JSON.parse(localStorage.getItem('radAuth') || '{}').isAdmin; } catch (e) { return false; }
+}
+function _pnIsClosed(v) {
+  var st = String(v || '').trim().toLowerCase();
+  return st === 'closed' || st === '已結束' || st === '結束' || st === '結案';
+}
+
+// ── 任務角標 → 地圖左側圖示列 ──
+function _sendRailBadge() {
+  try {
+    var frame = document.getElementById('contentFrame');
+    var b = window._railBadge;
+    if (frame && frame.contentWindow && b) {
+      frame.contentWindow.postMessage({ type: 'railTaskBadge', my: b.my, all: b.all }, '*');
+    }
+  } catch (e) {}
+}
+
+// ── 面板內容載入（歷史事件查詢、三種紀錄）──
+var PANEL_LOG_TYPE = { '各帳號登入紀錄': 'login', '各帳號異動紀錄': 'account', '事件異動紀錄': 'event' };
+var _panelCur = '';
+function _panelLoad(title) {
+  _panelCur = title;
+  var pb = document.getElementById('panelBody'); if (pb) pb.classList.toggle('pn-wide', title === '歷史事件查詢');
+  if (title === '歷史事件查詢') { _panelLoadHistory(); return; }
+  if (PANEL_LOG_TYPE[title])   { _panelLoadLog(title); return; }
+}
+
+function _panelLoadHistory() {
+  var body = document.getElementById('panelBody');
+  body.innerHTML = '<div class="pn-empty">載入中…</div>';
+  _jsonpGet(SHEETS_URL + '?action=events&closedAt=1', function(data) {
+    if (_panelCur !== '歷史事件查詢') return;
+    if (!data || !data.events) { body.innerHTML = '<div class="pn-err">讀取失敗，請確認網路連線後再試。</div>'; return; }
+    var list = data.events.filter(function(ev) { return _pnIsClosed(ev.status); }).map(function(ev) {
+      var o = _pnOccur(ev);
+      // 結束時間（GAS v36 起）與處理時間＝結束時間－發生時間
+      var cMs = Number(ev.closedAt), cs = String(ev.closedAtStr || ''), dur = NaN;
+      if (cMs > 0 && o.ms > 0) dur = Math.round((cMs - o.ms) / 60000);
+      return { id: String(ev.id || ''), name: String(ev.name || ''), type: String(ev.type || ''), address: twAddr(ev.address || ''),
+               ymd: o.ymd, hm: o.hm, key: o.key,
+               cymd: cs.slice(0, 10), chm: cs.slice(11, 16), ckey: cMs > 0 ? cMs : -1,
+               dur: dur >= 0 ? dur : -1 };
+    });
+    if (!list.length) { body.innerHTML = '<div class="pn-empty">尚無歷史事件。<br>事件由管理員在「後台功能 → 事件管理 → 結束事件」結束後，會出現在這裡。</div>'; return; }
+    var types = [];
+    list.forEach(function(x) { if (x.type && types.indexOf(x.type) < 0) types.push(x.type); });
+    _pnHist = { list: list, col: 'key', asc: false };
+    body.innerHTML =
+      '<div class="pn-note">已結束的事件。點「在地圖檢視」可唯讀查看當時的圖層與量測值；點「▶ 回放」可在地圖上依時間重播事件經過（電腦版）。</div>' +
+      '<div class="pn-filter">' +
+        '<label class="pn-f"><span>關鍵字</span><input type="search" id="hfKw" placeholder="事件名稱、編號或地點" oninput="_pnHistRender()"></label>' +
+        '<label class="pn-f"><span>事件類型</span><select id="hfType" onchange="_pnHistRender()"><option value="">全部</option>' +
+          types.map(function(t) { return '<option value="' + _pnEsc(t) + '">' + _pnEsc(t) + '</option>'; }).join('') + '</select></label>' +
+        '<label class="pn-f"><span>發生日期（起）</span><input type="date" id="hfFrom" onchange="_pnHistRender()"></label>' +
+        '<label class="pn-f"><span>發生日期（迄）</span><input type="date" id="hfTo" onchange="_pnHistRender()"></label>' +
+        '<button class="pn-btn pn-f-reset" onclick="_pnHistReset()">清除條件</button>' +
+      '</div>' +
+      '<div id="hfCount" class="pn-note" style="margin-bottom:8px"></div><div id="hfTable"></div>';
+    _pnHistRender();
+  });
+}
+
+// 事件發生日期時間：試算表的日期、時間欄可能是「2026/11/14」「00:08」，也可能是日期物件轉成的文字（例如 Sat Nov 14 2026 …、Sat Dec 30 1899 00:08:00 …）
+var _PN_MON = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
+function _pnOccur(ev) {
+  var y = 0, mo = 0, d = 0, h = -1, mi = 0;
+  var ds = String(ev.date == null ? '' : ev.date).trim(), m;
+  if ((m = ds.match(/(\d{4})[-\/年](\d{1,2})[-\/月](\d{1,2})/)) && !/T\d{2}:\d{2}.*Z$/.test(ds)) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+  else if ((m = ds.match(/([A-Z][a-z]{2}) (\d{1,2}) (\d{4})/)) && _PN_MON[m[1]]) { y = +m[3]; mo = _PN_MON[m[1]]; d = +m[2]; }
+  else if (ds) { var dt = new Date(ds); if (!isNaN(dt.getTime())) { var tw = new Date(dt.getTime() + 8 * 3600000); y = tw.getUTCFullYear(); mo = tw.getUTCMonth() + 1; d = tw.getUTCDate(); } }
+  if (!y) { var im = String(ev.id || '').match(/(\d{4})(\d{2})(\d{2})/); if (im) { y = +im[1]; mo = +im[2]; d = +im[3]; } }
+  var ts = String(ev.time == null ? '' : ev.time).trim();
+  if (/T\d{2}:\d{2}.*Z$/.test(ts)) { var td = new Date(ts); if (!isNaN(td.getTime())) { var tt = new Date(td.getTime() + 8 * 3600000); h = tt.getUTCHours(); mi = tt.getUTCMinutes(); } }
+  else if ((m = ts.match(/(\d{1,2}):(\d{2})/))) { h = +m[1]; mi = +m[2]; }
+  var p2 = function(n) { return (n < 10 ? '0' : '') + n; };
+  return { ymd: y ? y + '/' + p2(mo) + '/' + p2(d) : '', hm: h >= 0 ? p2(h) + ':' + p2(mi) : '',
+           key: (((y * 100 + mo) * 100 + d) * 100 + Math.max(h, 0)) * 100 + mi,
+           ms: (y && h >= 0) ? Date.UTC(y, mo - 1, d, h, mi) - 8 * 3600000 : NaN };   // 發生時間（臺灣時間）的毫秒，算處理時間用
+}
+
+var _pnHist = null;
+// 欄位順序：發生日期 → 事件名稱 → 事件類型 → 事件編號 → 結束時間 → 處理時間 → 事件地點（最後是操作）
+var _PN_HCOLS = [['key', '發生日期'], ['name', '事件名稱'], ['type', '事件類型'], ['id', '事件編號'], ['ckey', '結束時間'], ['dur', '處理時間'], ['address', '事件地點']];
+// 處理時間（分鐘）→「3 小時 25 分」；未滿 1 小時只顯示分鐘
+function _pnDur(m) {
+  if (!(m >= 0)) return '—';
+  var h = Math.floor(m / 60), mm = m % 60;
+  return h ? h + ' 小時 ' + mm + ' 分' : mm + ' 分';
+}
+function _pnHistReset() {
+  ['hfKw', 'hfType', 'hfFrom', 'hfTo'].forEach(function(id) { var el = document.getElementById(id); if (el) el.value = ''; });
+  _pnHistRender();
+}
+function _pnHistSort(col) {
+  if (!_pnHist) return;
+  if (_pnHist.col === col) _pnHist.asc = !_pnHist.asc;
+  else { _pnHist.col = col; _pnHist.asc = col !== 'key' && col !== 'ckey'; }   // 發生、結束時間第一次點是新→舊，其他由小到大
+  _pnHistRender();
+}
+function _pnHistRender() {
+  var H = _pnHist, box = document.getElementById('hfTable');
+  if (!H || !box) return;
+  var kw = (document.getElementById('hfKw').value || '').trim().toLowerCase();
+  var ty = document.getElementById('hfType').value;
+  var fr = (document.getElementById('hfFrom').value || '').replace(/-/g, '/');
+  var to = (document.getElementById('hfTo').value || '').replace(/-/g, '/');
+  var rows = H.list.filter(function(x) {
+    if (kw && (x.name + ' ' + x.id + ' ' + x.address).toLowerCase().indexOf(kw) < 0) return false;
+    if (ty && x.type !== ty) return false;
+    if ((fr || to) && !x.ymd) return false;
+    if (fr && x.ymd < fr) return false;
+    if (to && x.ymd > to) return false;
+    return true;
+  });
+  var dir = H.asc ? 1 : -1, c = H.col;
+  rows.sort(function(a, b) {
+    var r = (c === 'key' || c === 'ckey' || c === 'dur') ? a[c] - b[c] : String(a[c]).localeCompare(String(b[c]), 'zh-Hant', { numeric: true });
+    return r * dir || b.key - a.key;
+  });
+  document.getElementById('hfCount').textContent = '共 ' + H.list.length + ' 筆已結束事件' + (rows.length !== H.list.length ? '，符合條件 ' + rows.length + ' 筆' : '') + '。點表頭可排序。';
+  if (!rows.length) { box.innerHTML = '<div class="pn-empty">沒有符合條件的事件</div>'; return; }
+  box.innerHTML = '<div class="pn-tablewrap"><table class="pn-table pn-hist"><thead><tr>' +
+    _PN_HCOLS.map(function(h) {
+      var on = c === h[0], arrow = on ? (H.asc ? '&#x25B2;' : '&#x25BC;') : '&#x25B2;&#x25BC;';
+      return '<th class="' + (h[0] === 'address' ? 'pn-col-main' : 'pn-col-fit') + '" onclick="_pnHistSort(\'' + h[0] + '\')" style="cursor:pointer;user-select:none" title="點一下排序">' +
+             h[1] + '<span class="pn-sort' + (on ? ' on' : '') + '">' + arrow + '</span></th>';
+    }).join('') + '<th class="pn-col-fit">操作</th></tr></thead><tbody>' +
+    rows.map(function(x) {
+      var id = _pnEsc(x.id);
+      // 各欄內容；輸出順序跟著上面的 _PN_HCOLS
+      var cell = {
+        id:      '<td class="pn-col-fit">' + id + '</td>',
+        key:     '<td class="pn-col-fit">' + (x.ymd ? '<div class="pn-d">' + x.ymd + '</div>' + (x.hm ? '<div class="pn-t">' + x.hm + '</div>' : '') : '—') + '</td>',
+        ckey:    '<td class="pn-col-fit">' + (x.cymd ? '<div class="pn-d">' + x.cymd + '</div><div class="pn-t">' + x.chm + '</div>' : '<span title="結束紀錄查不到（事件在紀錄功能上線前結束，或 GAS 尚未更新）">—</span>') + '</td>',
+        dur:     '<td class="pn-col-fit" style="white-space:nowrap">' + _pnDur(x.dur) + '</td>',
+        name:    '<td class="pn-col-fit pn-hname">' + _pnEsc(x.name || '—') + '</td>',
+        type:    '<td class="pn-col-fit">' + (x.type ? '<span class="pn-ev-type" style="margin-left:0">' + _pnEsc(x.type) + '</span>' : '—') + '</td>',
+        address: '<td class="pn-col-main">' + _pnEsc(x.address || '—') + '</td>'
+      };
+      return '<tr>' + _PN_HCOLS.map(function(h) { return cell[h[0]]; }).join('') +
+        '<td class="pn-col-fit"><div class="pn-ev-btns">' +
+          '<button class="pn-btn" data-evid="' + id + '" onclick="showHistoryEvent(this.getAttribute(\'data-evid\'))">在地圖檢視</button>' +
+          '<button class="pn-btn pn-btn-replay" data-evid="' + id + '" onclick="showReplayEvent(this.getAttribute(\'data-evid\'))">▶ 回放</button>' +
+        '</div></td></tr>';
+    }).join('') + '</tbody></table></div>';
+}
+
+function _panelLoadLog(title) {
+  var body = document.getElementById('panelBody');
+  if (!_pnIsAdmin()) { body.innerHTML = '<div class="pn-err">僅管理員可查看此紀錄。</div>'; return; }
+  body.innerHTML = '<div class="pn-empty">載入中…</div>';
+  _jsonpGet(SHEETS_URL + '?action=getLogs&type=' + PANEL_LOG_TYPE[title], function(data) {
+    if (_panelCur !== title) return;
+    if (!data || data.error || !data.ok) {
+      body.innerHTML = '<div class="pn-err">讀取失敗。<br>這個功能需要 GAS v15，請確認已貼上新版並重新部署。</div>';
+      return;
+    }
+    if (!data.rows || !data.rows.length) {
+      body.innerHTML = '<div class="pn-empty">尚無紀錄。<br>紀錄自 GAS v15 上線後開始記錄，之前的操作查不到。</div>';
+      return;
+    }
+    // 預設依時間排序、最新在最上面（跟原本一樣）；點表頭可改排序
+    _pnLog = { title: title, headers: data.headers, rows: data.rows, col: data.headers.indexOf('時間'), asc: false };
+    _pnRenderLog();
+  });
+}
+
+// ── 紀錄表格：排序與繪製 ──
+var _pnLog = null;
+function _pnSortLog(i) {
+  if (!_pnLog) return;
+  if (_pnLog.col === i) _pnLog.asc = !_pnLog.asc;
+  else { _pnLog.col = i; _pnLog.asc = _pnLog.headers[i] !== '時間'; }   // 新點的欄：時間預設新→舊，其他預設由小到大
+  _pnRenderLog();
+}
+function _pnTimeKey(v) {
+  var m = String(v || '').match(/(\d{4})\D(\d{1,2})\D(\d{1,2})\D+(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)) : -Infinity;
+}
+function _pnRenderLog() {
+  var L = _pnLog, body = document.getElementById('panelBody');
+  if (!L || _panelCur !== L.title) return;
+  var data = { headers: L.headers, rows: L.rows.slice() };
+  var title = L.title;
+  if (L.col >= 0) {
+    var h0 = L.headers[L.col], dir = L.asc ? 1 : -1;
+    data.rows = data.rows.map(function(r, k) { return { r: r, k: k }; }).sort(function(x, y) {
+      var a = x.r[L.col], b = y.r[L.col], c;
+      if (h0 === '時間') c = _pnTimeKey(a) - _pnTimeKey(b);
+      else {
+        if (h0 === '操作者') { a = _pnNameOnly(a); b = _pnNameOnly(b); }
+        a = String(a == null ? '' : a); b = String(b == null ? '' : b);
+        if (!a !== !b) return a ? -1 : 1;   // 空白一律排最後
+        c = a.localeCompare(b, 'zh-Hant', { numeric: true });
+      }
+      return c * dir || x.k - y.k;
+    }).map(function(o) { return o.r; });
+  }
+    var resCol = data.headers.indexOf('結果');
+    var hasContent = data.headers.indexOf('內容') > -1;
+    body.innerHTML = '<div class="pn-note">顯示最近 ' + data.rows.length + ' 筆（預設最新的在最上面，點表頭可排序；最多 300 筆；完整資料在試算表「' + _pnEsc(title.replace('各帳號', (title.indexOf('登入') > -1 ? '' : '帳號'))) + '」分頁）。</div>' +
+      '<div class="pn-tablewrap"><table class="pn-table"><thead><tr>' +
+      data.headers.map(function(h, i) {
+        var on = i === L.col, arrow = on ? (L.asc ? '&#x25B2;' : '&#x25BC;') : '&#x25B2;&#x25BC;';
+        return '<th' + _pnColCls(h, hasContent) + ' onclick="_pnSortLog(' + i + ')" style="cursor:pointer;user-select:none" title="點一下排序">' + _pnEsc(h) +
+               '<span class="pn-sort' + (on ? ' on' : '') + '">' + arrow + '</span></th>';
+      }).join('') + '</tr></thead><tbody>' +
+      data.rows.map(function(r) {
+        return '<tr>' + r.map(function(c, i) {
+          var h = data.headers[i], cls = _pnColCls(h, hasContent), html;
+          if (h === '時間') html = _pnTimeCell(c);
+          else if (h === '操作者') html = _pnEsc(_pnNameOnly(c) || '—');
+          else html = _pnEsc(c);
+          if (i === resCol) cls = cls.replace('class="', 'class="' + (c === '成功' ? 'pn-ok ' : 'pn-bad '));
+          return '<td' + cls + '>' + html + '</td>';
+        }).join('') + '</tr>';
+      }).join('') + '</tbody></table></div>';
+}
+
+// 欄位樣式：有「內容」欄時，其他欄位縮到剛好的寬度且不換行，讓內容欄吃剩下的寬度
+function _pnColCls(h, hasContent) {
+  if (h === '內容') return ' class="pn-col-main"';
+  return hasContent ? ' class="pn-col-fit"' : ' class="pn-col-nw"';
+}
+// 時間：日期一行、時:分一行（不含秒）
+function _pnTimeCell(v) {
+  var m = String(v || '').match(/(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})\D+(\d{1,2}):(\d{2})/);
+  if (!m) return _pnEsc(v);
+  var pad = function(x) { return ('0' + x).slice(-2); };
+  return '<div class="pn-d">' + m[1] + '/' + pad(m[2]) + '/' + pad(m[3]) + '</div><div class="pn-t">' + pad(m[4]) + ':' + m[5] + '</div>';
+}
+// 操作者：「姓名(帳號)」只留姓名
+function _pnNameOnly(v) { return String(v || '').replace(/\s*[（(][^（()）]*[)）]\s*$/, '').trim(); }
+
+// ── 歷史事件：在地圖唯讀檢視 ──
+function showHistoryEvent(id) {
+  if (!id) return;
+  showIframe('current-events.html');   // 沿用原本的切頁流程（關選單、更新 hash）
+  var frame = document.getElementById('contentFrame');
+  frame.src = 'current-events.html?_t=' + Date.now() + '&history=' + encodeURIComponent(id);
+  _verCheckStart('current-events.html');
+}
+
+// ── 歷史事件：在地圖上依時間回放（唯讀；電腦版）──
+function showReplayEvent(id) {
+  if (!id) return;
+  showIframe('current-events.html');
+  var frame = document.getElementById('contentFrame');
+  frame.src = 'current-events.html?_t=' + Date.now() + '&history=' + encodeURIComponent(id) + '&replay=1';
+  _verCheckStart('current-events.html');
+}
+
+// ── 結束事件（管理員）──
+var _endEvStep = 0;
+function openEndEventModal() {
+  if (!_pnIsAdmin()) { alert('僅管理員可結束事件'); return; }
+  var sel = document.getElementById('endEvSelect');
+  sel.innerHTML = '<option value="">載入中…</option>';
+  document.getElementById('endEvConfirm').checked = false;
+  _endEvReset();
+  document.getElementById('endEvModal').style.display = 'flex';
+  _jsonpGet(SHEETS_URL + '?action=events', function(data) {
+    var list = (data && data.events ? data.events : []).filter(function(ev) { return !_pnIsClosed(ev.status); });
+    if (!list.length) { sel.innerHTML = '<option value="">目前沒有進行中的事件</option>'; _endEvReset(); return; }
+    var cur = 0;
+    try { cur = parseInt(sessionStorage.getItem('currentEventIdx'), 10) || 0; } catch (e) {}
+    sel.innerHTML = list.map(function(ev, i) {
+      return '<option value="' + _pnEsc(ev.id) + '"' + (i === cur ? ' selected' : '') + '>' + _pnEsc((ev.name || ev.id) + '（' + ev.id + '）') + '</option>';
+    }).join('');
+    _endEvReset();
+  });
+}
+function closeEndEventModal() { document.getElementById('endEvModal').style.display = 'none'; }
+function _endEvReset() {
+  _endEvStep = 0;
+  document.getElementById('endEvMsg').textContent = '';
+  document.getElementById('endEvGo').textContent = '結束事件';
+  _endEvCheckTasks();
+  _endEvSync();
+}
+// 結束前檢查：選定事件還有沒完成的任務（含待量測數值）就不能結束（GAS v38 也會擋）
+var _endEvPend = { id: '', n: -1 };
+function _endEvCheckTasks() {
+  var id = document.getElementById('endEvSelect').value, box = document.getElementById('endEvPend');
+  _endEvPend = { id: id, n: -1 };
+  if (!id) { box.style.display = 'none'; return; }
+  box.className = 'ee-pend'; box.style.display = 'block'; box.textContent = '檢查未完成的任務中…';
+  _jsonpGet(SHEETS_URL + '?action=tasks&eventId=' + encodeURIComponent(id), function(d) {
+    if (document.getElementById('endEvSelect').value !== id) return;
+    if (!d || !d.tasks) { box.className = 'ee-pend bad'; box.textContent = '無法讀取任務清單，請稍後再試。'; _endEvPend = { id: id, n: -1 }; _endEvSync(); return; }
+    var pend = d.tasks.filter(function(t) { return t.status !== 'done'; });
+    _endEvPend = { id: id, n: pend.length };
+    if (!pend.length) { box.className = 'ee-pend ok'; box.textContent = '✓ 這個事件的任務都已完成，可以結束。'; }
+    else {
+      box.className = 'ee-pend bad';
+      box.innerHTML = '<b>還有 ' + pend.length + ' 個任務未完成，不能結束事件：</b><ul>' + pend.map(function(t) {
+        return '<li>' + _pnEsc(t.title || '（未命名任務）') + (t.target ? '　→ ' + _pnEsc(t.target) : '') + '</li>';
+      }).join('') + '</ul>請先請負責的隊伍在地圖上「回報任務」完成後再結束。';
+    }
+    _endEvSync();
+  });
+}
+function _endEvSync() {
+  var id = document.getElementById('endEvSelect').value;
+  var ok = document.getElementById('endEvConfirm').checked && !!id && _endEvPend.id === id && _endEvPend.n === 0;
+  document.getElementById('endEvGo').disabled = !ok;
+  if (!ok) { _endEvStep = 0; document.getElementById('endEvGo').textContent = '結束事件'; }
+}
+function submitEndEvent() {
+  var sel = document.getElementById('endEvSelect');
+  var id = sel.value;
+  var btn = document.getElementById('endEvGo');
+  var msg = document.getElementById('endEvMsg');
+  if (!id || !document.getElementById('endEvConfirm').checked) return;
+  if (_endEvStep === 0) {   // 第一次按：再確認一次
+    _endEvStep = 1;
+    btn.textContent = '再按一次，確定結束';
+    msg.textContent = '即將結束：' + sel.options[sel.selectedIndex].text;
+    return;
+  }
+  btn.disabled = true; btn.textContent = '處理中…'; msg.textContent = '';
+  fetch(SHEETS_URL, {
+    method: 'POST', mode: 'no-cors',
+    body: JSON.stringify({ action: 'updateEvent', eventId: id, status: '已結束' })
+  }).then(function() {
+    // no-cors 讀不到回應 → 等試算表寫入後重新查詢確認
+    setTimeout(function() {
+      _jsonpGet(SHEETS_URL + '?action=events', function(data) {
+        var ev = (data && data.events ? data.events : []).filter(function(x) { return x.id === id; })[0];
+        if (ev && _pnIsClosed(ev.status)) {
+          closeEndEventModal();
+          try { sessionStorage.setItem('currentEventIdx', 0); } catch (e) {}
+          showIframe('current-events.html');
+          alert('事件已結束，可在「歷史事件查詢」查看。');
+        } else {
+          btn.disabled = false; _endEvStep = 0; btn.textContent = '結束事件';
+          msg.textContent = '事件沒有結束：可能剛好有新的任務尚未完成，或網路較慢，請再確認一次。';
+          _endEvCheckTasks();
+        }
+      });
+    }, 1800);
+  }).catch(function() {
+    btn.disabled = false; _endEvStep = 0; btn.textContent = '結束事件';
+    msg.textContent = '送出失敗，請確認網路連線。';
+  });
+}
+</script>
+
+</body>
+</html>

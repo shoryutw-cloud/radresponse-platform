@@ -120,6 +120,28 @@ function _jsonpGet(url, cb) {
   s.onerror = function() { delete window[name]; document.head.removeChild(s); cb(null); };
   document.head.appendChild(s);
 }
+// ── 帳密一律用 POST 內容送出（不放網址）；後端忙碌、逾時會自動重試 ──
+// cb(data)：data 是後端回傳的內容；null＝重試後仍連不上（不代表密碼錯誤）。onRetry(n)：第 n 次重試前呼叫
+var _AUTH_TRIES = 5, _AUTH_TIMEOUT_MS = 25000;
+function _authPost(body, cb, onRetry) {
+  var text = JSON.stringify(body), n = 0;
+  function attempt() {
+    n++;
+    var ctl = window.AbortController ? new AbortController() : null;
+    var timer = setTimeout(function() { if (ctl) ctl.abort(); }, _AUTH_TIMEOUT_MS);
+    fetch(SHEETS_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: text, signal: ctl ? ctl.signal : undefined })
+      .then(function(r) { return r.json(); })   // 後端滿載時回的是錯誤網頁，不是 JSON → 進 catch 重試
+      .then(function(d) { clearTimeout(timer); return d; }, function() { clearTimeout(timer); return null; })
+      .then(function(d) {
+        if (d && typeof d === 'object') { cb(d); return; }
+        if (n >= _AUTH_TRIES) { cb(null); return; }
+        if (onRetry) onRetry(n);
+        // 等 1.5、3、6、8 秒，再加 0～2 秒隨機，避免大家同時重試
+        setTimeout(attempt, Math.min(8000, 1500 * Math.pow(2, n - 1)) + Math.random() * 2000);
+      });
+  }
+  attempt();
+}
 function init() {
   try { var s = localStorage.getItem('radAuth'); if (s) _currentUser = JSON.parse(s); } catch(e) {}
   if (!_currentUser) { document.getElementById('loadingHint').textContent = '尚未登入，請先登入'; return; }
@@ -160,8 +182,9 @@ function saveProfile() {
   var btn = document.getElementById('saveBtn');
   btn.disabled = true; btn.textContent = '確認密碼中…'; hideMsg();
   // 1. 先確認目前密碼（GAS 寫入時也會再檢查一次）
-  _jsonpGet(SHEETS_URL + '?action=checkPassword&acc=' + encodeURIComponent(acc) + '&pwd=' + encodeURIComponent(cur), function(ck) {
-    if (!ck) { _saveDone(btn); showMsg('err', '網路錯誤，請稍後再試'); return; }
+  _authPost({ action: 'checkPassword', acc: acc, pwd: cur }, function(ck) {
+    if (!ck) { _saveDone(btn); showMsg('err', '系統忙碌或網路不穩，資料未修改，請稍後再試'); return; }
+    if (/未知 action/.test(ck.error || '')) { _saveDone(btn); showMsg('err', '後端程式（GAS）尚未更新，請通知管理員'); return; }
     if (!ck.ok) { _saveDone(btn); showMsg('err', '目前密碼錯誤，資料未修改'); document.getElementById('fCurPwd').select(); return; }
     btn.textContent = '儲存中…';
     // 2. 寫入
@@ -185,7 +208,10 @@ function saveProfile() {
             showMsg('ok', '✅ 資料已儲存！' + (pwd ? '下次登入請使用新密碼。' : ''));
           };
           if (!okData || !pwd) { finish(true); return; }
-          _jsonpGet(SHEETS_URL + '?action=checkPassword&acc=' + encodeURIComponent(acc) + '&pwd=' + encodeURIComponent(pwd), function(c2) { finish(!!(c2 && c2.ok)); });
+          _authPost({ action: 'checkPassword', acc: acc, pwd: pwd }, function(c2) {
+            if (!c2) { _saveDone(btn); showMsg('err', '已送出，但系統忙碌，無法確認新密碼是否生效，請稍後用新密碼登入確認'); return; }
+            finish(!!c2.ok);
+          });
         });
       }, 1800);
     }).catch(function(err) { _saveDone(btn); showMsg('err', '儲存失敗：' + err.message); });

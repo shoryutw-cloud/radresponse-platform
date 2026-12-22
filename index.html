@@ -574,7 +574,7 @@ function _verBanner(file) {
 }
 
 // ── GAS 版本防呆：後端版本低於網頁需要的版本時，畫面上方提示 ──
-var NEED_GAS = 39;
+var NEED_GAS = 41;
 function _gasVerCheck() {
   _jsonpGet(SHEETS_URL + '?action=getVersion', function(d) {
     if (!d) return;   // 連不上（例如離線）就不提示，避免誤報
@@ -1362,12 +1362,36 @@ function openLoginModal() {
 }
 
 // ── 送出登入：向 GAS 查詢帳號密碼 ──
+// ── 帳密一律用 POST 內容送出（不放網址）；後端忙碌、逾時會自動重試 ──
+// cb(data)：data 是後端回傳的內容；null＝重試後仍連不上（不代表密碼錯誤）。onRetry(n)：第 n 次重試前呼叫
+var _AUTH_TRIES = 5, _AUTH_TIMEOUT_MS = 25000;
+function _authPost(body, cb, onRetry) {
+  var text = JSON.stringify(body), n = 0;
+  function attempt() {
+    n++;
+    var ctl = window.AbortController ? new AbortController() : null;
+    var timer = setTimeout(function() { if (ctl) ctl.abort(); }, _AUTH_TIMEOUT_MS);
+    fetch(SHEETS_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: text, signal: ctl ? ctl.signal : undefined })
+      .then(function(r) { return r.json(); })   // 後端滿載時回的是錯誤網頁，不是 JSON → 進 catch 重試
+      .then(function(d) { clearTimeout(timer); return d; }, function() { clearTimeout(timer); return null; })
+      .then(function(d) {
+        if (d && typeof d === 'object') { cb(d); return; }
+        if (n >= _AUTH_TRIES) { cb(null); return; }
+        if (onRetry) onRetry(n);
+        // 等 1.5、3、6、8 秒，再加 0～2 秒隨機，避免大家同時重試
+        setTimeout(attempt, Math.min(8000, 1500 * Math.pow(2, n - 1)) + Math.random() * 2000);
+      });
+  }
+  attempt();
+}
+
 function submitLogin() {
   var acc = document.getElementById('loginAcc').value.trim();
   var pwd = document.getElementById('loginPwd').value.trim();
   var errEl = document.getElementById('loginErr');
   var btn   = document.getElementById('loginSubmitBtn');
 
+  if (btn.disabled) return;   // 驗證中：避免連按 Enter 重複送出
   if (!acc || !pwd) {
     _showLoginErr('請輸入帳號和密碼');
     return;
@@ -1377,12 +1401,21 @@ function submitLogin() {
   btn.textContent = '驗證中…';
   errEl.classList.remove('show');
 
-  _jsonpGet(SHEETS_URL + '?action=login&acc=' + encodeURIComponent(acc) + '&pwd=' + encodeURIComponent(pwd), function(data) {
+  _authPost({ action: 'login', acc: acc, pwd: pwd }, function(data) {
     btn.disabled = false;
     btn.textContent = '登入';
 
-    if (!data || !data.ok) {
-      _showLoginErr(data && data.msg ? data.msg : '帳號或密碼錯誤，請重試');
+    if (!data) {
+      _showLoginErr('系統忙碌或網路不穩，還沒完成驗證（不是密碼錯誤），請稍候再按一次登入');
+      return;
+    }
+    if (/未知 action/.test(data.error || '')) {
+      _showLoginErr('後端程式（GAS）尚未更新，請通知管理員');
+      return;
+    }
+
+    if (!data.ok) {
+      _showLoginErr(data.msg || '登入失敗，請重試');
       return;
     }
 
@@ -1393,7 +1426,7 @@ function submitLogin() {
     _applyAuthUI(user);
     document.getElementById('loginOverlay').classList.add('hide');
     showIframe('current-events.html');
-  });
+  }, function(n) { btn.textContent = '系統忙碌，自動重試中（' + n + '）…'; });
 }
 
 // ── 顯示登入錯誤 ──
