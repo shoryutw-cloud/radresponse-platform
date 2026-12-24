@@ -2543,7 +2543,9 @@ function renderCard(idx) {
   if (!_events.length) {
     dot.className = 'ev-status-dot none';
     nav.style.display = 'none';
-    body.innerHTML = '<div class="ev-empty">&#x1F4ED; 目前無進行中事件</div>';
+    body.innerHTML = _evLoadFail
+      ? '<div class="ev-empty">⚠️ 事件讀取失敗（系統忙碌或網路不穩），自動重試中…</div>'
+      : '<div class="ev-empty">&#x1F4ED; 目前無進行中事件</div>';
     return;
   }
 
@@ -4447,7 +4449,7 @@ function renderLayerPanel() {
   var body = document.getElementById('layerPanelBody');
   if (!body) return;
   if (!_events.length) {
-    body.innerHTML = '<div style="text-align:center;color:#b0bec5;font-size:12px;padding:8px 0">無進行中事件</div>';
+    body.innerHTML = '<div style="text-align:center;color:#b0bec5;font-size:12px;padding:8px 0">' + (_evLoadFail ? '事件讀取失敗，重試中…' : '無進行中事件') + '</div>';
     return;
   }
   var i  = _curIdx;
@@ -6128,8 +6130,31 @@ function _isClosedEvStatus(v) {
 function loadEvents() {
   // 先載入隊別清單，再載入事件（確保 TECH_SQUADS 有值）
   loadSquads(function(squads) { TECH_SQUADS = squads.concat(['未分配']); });
-  _jsonpGet(SHEETS_URL + '?action=events', function(data) {
-    _events = (data && data.events) ? data.events : [];
+  var seq = ++_evLoadSeq, done = false;
+  var finish = function(data) {
+    if (done || seq !== _evLoadSeq) return;
+    done = true;
+    clearTimeout(watch);
+    if (!data || !Array.isArray(data.events)) { _evLoadFailed(); return; }
+    _evLoadFail = false; _evLoadTries = 0;
+    _applyLoadedEvents(data);
+  };
+  var watch = setTimeout(function() { finish(null); }, 25000);   // 後端回錯誤網頁時不會有任何回呼，靠逾時判斷
+  _jsonpGet(SHEETS_URL + '?action=events', finish);
+}
+// 事件讀取失敗：畫面說明是「讀取失敗」（不是沒有事件），並自動重試到成功為止
+var _evLoadFail = false, _evLoadTries = 0, _evLoadSeq = 0;
+function _evLoadFailed() {
+  _evLoadFail = true;
+  _evLoadTries++;
+  renderCard(_curIdx);
+  renderLayerPanel();
+  if (_evLoadTries === 1) notifyReady();
+  // 等 3、6、12、24、30 秒…，再加 0～3 秒隨機，避免大家同時重試
+  setTimeout(loadEvents, Math.min(30000, 3000 * Math.pow(2, _evLoadTries - 1)) + Math.random() * 3000);
+}
+function _applyLoadedEvents(data) {
+    _events = data.events;
     // 所有事件（含已結束）的名稱，給任務清單等地方用：已結束的事件不在 _events 裡，否則只會顯示編號
     _events.forEach(function(ev) { if (ev && ev.id) _allEvNames[ev.id] = ev.name || ''; });
     // 已結束事件不列入目前事件；歷史檢視（?history=事件編號）時只顯示該筆
@@ -6205,7 +6230,6 @@ function loadEvents() {
     notifyReady();
     // 啟動 CWA 自動輪詢（立即抓一次，之後每 5 分鐘）
     startCwaAutoFetch();
-  });
 }
 
 // 從 GAS 讀取任務，把「量測任務」畫到地圖上
@@ -11554,16 +11578,24 @@ window.addEventListener('resize', function() { if (_drawMode === 'poly') _polyBa
 // ════════════════════════════════════════════════════════════════
 // 每 60 秒重讀事件資料：別人改了風向、十點偵測方向、名稱、類型、地點、人員等，這裡約一分鐘內跟著更新
 //  · 自己正在編輯的那個事件（編輯面板開著）先不動，避免蓋掉還沒儲存的內容
-//  · 有新事件或事件被結束，只提示，重新整理後才會出現／消失
+//  · 目前沒有進行中事件時，有新事件會直接顯示
+//  · 已經有事件在畫面上時，有新事件或事件被結束，只提示，重新整理後才會出現／消失
 // ════════════════════════════════════════════════════════════════
 var _evRefreshKeys = ['name', 'type', 'date', 'time', 'address', 'lat', 'lng', 'status', 'personnel', 'personnelStr',
                       'instrument', 'instrumentStr', 'windDir', 'windSpeed', 'layerDir', 'doseMax', 'windManual'];
 var _evRefreshNotified = {};
 function _evSnap(ev) { return JSON.stringify(_evRefreshKeys.map(function(k) { return ev[k] == null ? '' : String(ev[k]); })); }
 function _refreshEventsFromSheet() {
-  if (document.hidden || (typeof _historyId !== 'undefined' && _historyId) || !_events.length) return;
+  if (document.hidden || (typeof _historyId !== 'undefined' && _historyId) || _evLoadFail) return;
   _jsonpGet(SHEETS_URL + '?action=events', function(data) {
     if (!data || !data.events) return;
+    // 原本沒有進行中事件、現在有了：直接顯示，不用重新整理
+    if (!_events.length) {
+      if (!data.events.some(function(e) { return !_isClosedEvStatus(e.status); })) return;
+      _applyLoadedEvents(data);
+      showToast('有新事件「' + (_events[_curIdx].name || _events[_curIdx].id) + '」');
+      return;
+    }
     var byId = {};
     data.events.forEach(function(e) { byId[String(e.id)] = e; });
     var editOpen = (function() { var p = document.getElementById('evEditPanel'); return !!(p && p.classList.contains('show')); })();
